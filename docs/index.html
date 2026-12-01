@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pingocchio: ping says your line is fine. Ping lies.</title>
+<meta name="description" content="pingocchio measures every layer of a home internet connection around the clock and turns what it finds into evidence an ISP's support desk has to take seriously. One binary, nothing leaves your computer.">
+<meta property="og:title" content="pingocchio">
+<meta property="og:description" content="Ping says your line is fine. Ping lies. Proof for the faults ping can't see.">
+<meta property="og:image" content="https://ldejager.github.io/pingocchio/assets/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.svg">
+<style>
+@font-face{font-family:"Instrument Sans";font-weight:400 700;font-display:swap;src:url(assets/instrument-sans.woff2) format("woff2")}
+:root{color-scheme:light;--page:#fff;--surface:#f6f4f9;--ink:#20123a;--ink2:#54486c;--muted:#857b99;--line:#e6e1ee;--sun:#ffd23f;--plum:#20123a;--nose:#ff3b4e}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#150c26;--surface:#20123a;--ink:#f4f1fa;--ink2:#c4bcd6;--muted:#9a90b0;--line:#35264f}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{margin:0;background:var(--page);color:var(--ink);font:17px/1.55 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--ink);outline-offset:3px;border-radius:4px}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+.top{background:var(--sun);color:var(--plum);overflow:hidden;padding-bottom:150px}
+.top :focus-visible{outline-color:var(--plum)}
+header .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:22px;padding-bottom:22px}
+.wm{height:38px;width:auto;display:block}
+nav{display:flex;gap:22px;font-size:15.5px;font-weight:550}
+nav a{text-decoration:none}
+nav a:hover{text-decoration:underline}
+.hero{padding:64px 0 0}
+h1{font-size:clamp(40px,7.4vw,88px);line-height:1;letter-spacing:-.035em;font-weight:650;margin:0}
+h1 span{display:block}
+.lies{display:flex;align-items:center;gap:.22em}
+.lies b{font-weight:inherit;flex:none}
+.lies svg{flex:none;height:.74em;width:.74em;overflow:visible;position:relative;z-index:1}
+.lies i{flex:none;height:.156em;margin-left:-.3em;width:100vw;background:var(--nose);border-radius:0 .1em .1em 0;transform-origin:left;animation:grow 1.6s cubic-bezier(.2,.8,.2,1) .35s both}
+@keyframes grow{from{transform:scaleX(0)}}
+@media (prefers-reduced-motion:reduce){.lies i{animation:none}}
+.lede{font-size:clamp(18px,2.1vw,22px);line-height:1.45;max-width:36em;margin:30px 0 0}
+.top pre{background:var(--plum);color:#fff;border-color:var(--plum)}
+.top .cmd small{color:var(--plum);opacity:.75}
+.top+main .shot:first-child{margin-top:-120px}
+.cmd{margin-top:34px;display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center}
+pre{margin:0;font:14.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:13px 16px;overflow-x:auto;max-width:100%}
+.cmd small{color:var(--muted);font-size:15px}
+.shot{margin:26px 0 0}
+.shot img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 50px rgba(32,18,58,.16)}
+.shot figcaption{color:var(--muted);font-size:14.5px;margin-top:10px;max-width:60em}
+section{padding:76px 0 0}
+h2{font-size:clamp(26px,3.4vw,38px);line-height:1.12;letter-spacing:-.022em;font-weight:600;margin:0 0 18px;max-width:20ch}
+section>p,.cols p{color:var(--ink2);max-width:38em;margin:0 0 16px}
+.layers{margin:30px 0 0;padding:0;display:grid;grid-template-columns:minmax(150px,220px) 1fr;border-top:1px solid var(--line)}
+.layers dt,.layers dd{margin:0;padding:15px 0;border-bottom:1px solid var(--line)}
+.layers dt{font-weight:600;padding-right:20px;display:flex;align-items:baseline;gap:12px}
+.layers dt::before{content:"";flex:none;width:22px;height:2px;background:var(--muted);opacity:.6;transform:translateY(-5px)}
+.layers dd{color:var(--ink2)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:8px 64px;margin-top:8px;max-width:980px}
+.cols h3{font-size:18px;font-weight:600;margin:22px 0 6px}
+.cols p{font-size:16px}
+.install{display:grid;gap:12px;margin-top:22px;max-width:780px}
+.install p{margin:10px 0 0;color:var(--ink2);font-size:15.5px}
+footer{margin-top:96px;border-top:1px solid var(--line);padding:26px 0 56px;color:var(--muted);font-size:15px}
+footer p{margin:0 0 6px;max-width:60em}
+@media (max-width:640px){.hero{padding-top:44px}.layers{grid-template-columns:1fr}.layers dt{border-bottom:0;padding-bottom:0}.layers dd{padding-top:4px}section{padding-top:56px}nav{gap:16px}}
+</style>
+</head>
+<body>
+<div class="top">
+<header><div class="wrap">
+  <a href="#" aria-label="pingocchio home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="-17.5 -116.5 1010.61 233" role="img" aria-label="pingocchio" class="wm"><path d="M917.11 0H975.61" stroke="#ff3b4e" stroke-width="23" stroke-linecap="round" fill="none"/><path d="M0 -39V99M0 0a39 39 0 1 0 78 0a39 39 0 1 0 -78 0M115 -39V39M159 -39V39M159 -4a35 35 0 0 1 70 0V39M266 0a39 39 0 1 0 78 0a39 39 0 1 0 -78 0M344 -39V60A39 39 0 0 1 270.57 78.31M381 0a39 39 0 1 0 78 0a39 39 0 1 0 -78 0M558.05 -27.09A39 39 0 1 0 558.05 27.09M654.11 -27.09A39 39 0 1 0 654.11 27.09M688.11 -99V39M688.11 -4a35 35 0 0 1 70 0V39M802.11 -39V39M839.11 0a39 39 0 1 0 78 0a39 39 0 1 0 -78 0" stroke="currentColor" stroke-width="23" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="115" cy="-76" r="14.26" fill="currentColor"/><circle cx="802.11" cy="-76" r="14.26" fill="currentColor"/><circle cx="885.91" cy="-1.17" r="14.04" fill="currentColor"/></svg></a>
+  <nav><a href="#install">Install</a><a href="https://github.com/ldejager/pingocchio">GitHub</a></nav>
+</div></header>
+<div class="wrap hero">
+  <h1><span>Ping says your line is fine.</span><span class="lies"><b>Ping lies.</b><svg viewBox="-50 -50 100 100" aria-hidden="true"><circle r="39" fill="#fff" stroke="currentColor" stroke-width="22"/><circle cx="9" cy="-1" r="15" fill="currentColor"/></svg><i></i></span></h1>
+  <p class="lede">pingocchio measures every layer of your home internet connection, all day, and hands you the evidence when one of them fails. It is one binary, and nothing leaves your computer.</p>
+  <div class="cmd"><pre>pingocchio demo</pre><small>opens the dashboard on a day of sample data</small></div>
+</div>
+</div>
+
+<main class="wrap">
+  <figure class="shot">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="screenshots/dashboard-dark.png">
+      <img src="screenshots/dashboard-light.png" width="2720" height="3000" alt="The pingocchio dashboard. A headline says the line beyond the router degraded twice. Below it, one row per layer of the connection runs along a shared timeline, with a block of failures across the ISP path, DNS, connections and web pages in the evening while the home network row stays flat.">
+    </picture>
+    <figcaption>The demo data: evening congestion beyond the router. The home network row stays flat while every layer past it fails together. The ticks along its top edge are stalls too brief for an ordinary ping to see.</figcaption>
+  </figure>
+
+  <section>
+    <h2>Ping answers one question</h2>
+    <p>A connection can pass every ping test and still stall. A page hangs for two seconds before it loads, a call freezes, a game rubber-bands. Support runs a ping, sees no loss, and closes the ticket.</p>
+    <p>Ping checks whether small test packets make the round trip, once a second. It says nothing about a DNS resolver that drops one lookup in a hundred, a connection whose first packet is lost and takes a full second to open, or latency that triples whenever someone starts a download. Those are the faults you feel, and each one needs its own measurement.</p>
+  </section>
+
+  <section>
+    <h2>The stall that fits between two pings</h2>
+    <p>A link that freezes for a fifth of a second every thirty seconds passes a ping test for hours. A ping sent once a second lands in a freeze that short only when the two timers happen to line up. Calls, games and remote sessions feel every one of them.</p>
+    <p>pingocchio also pings your own router ten times a second. It times each stall, counts them, and checks whether they keep a beat. A failing line does not keep time, so a stall on a timer is a machine's doing: usually a Wi-Fi radio scanning in the background.</p>
+  </section>
+
+  <section>
+    <h2>Every layer, on one timeline</h2>
+    <p>Each row is measured separately and around the clock. The first row is the control: when your own router answers on time and everything past it does not, the fault is not in your home.</p>
+    <dl class="layers">
+      <dt>Home network</dt><dd>Ping to your router every second, and ten times a second to time stalls. Trouble here is Wi-Fi, cabling or the router itself.</dd>
+      <dt>ISP path</dt><dd>Ping to the first ISP router and two public servers. Loss and delay that begin beyond your router.</dd>
+      <dt>DNS</dt><dd>Lookups against three public resolvers and your router, cached and uncached. Slow answers, lost answers, and one resolver behaving worse than the rest.</dd>
+      <dt>New connections</dt><dd>A TCP handshake to five services every five seconds. A connect that takes a second or more had its first packet lost and resent.</dd>
+      <dt>Web pages</dt><dd>Page fetches on fresh connections, timed by phase, so you can see whether the time went to DNS, connect, TLS or the server.</dd>
+      <dt>Open connections</dt><dd>A request every five seconds on a connection that stays open. Stalls and silent drops that break calls, streams and games.</dd>
+      <dt>Under load</dt><dd>Ping while the line is saturated, four times a day. Latency that climbs when the line is busy.</dd>
+      <dt>Router</dt><dd>WAN link drops, session restarts and carrier-grade NAT, read over UPnP where the router offers it.</dd>
+    </dl>
+  </section>
+
+  <section>
+    <h2>It reads the packets for you</h2>
+    <p>pingocchio keeps the last ten minutes of its own test traffic in memory. When an incident opens, it saves the packets around it and works out what they show: which connections resent their first packet, whether loss was on the way out or the way in, and whether a slow DNS answer was the resolver's doing or the path's.</p>
+    <p>The capture is limited in the kernel to pingocchio's own probes, headers only. Your browsing never reaches it. Every capture is a standard pcap file, so anyone who doubts the summary can open the packets in Wireshark.</p>
+    <figure class="shot">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="screenshots/incident-dark.png">
+        <img src="screenshots/incident-light.png" width="2720" height="2000" loading="lazy" alt="An incident opened in the dashboard. On the left, what the probes saw minute by minute. On the right, what the packets show: fifteen moments when unrelated destinations stalled together while the home router kept answering, fourteen connections that lost their first packet, and pings that went unanswered beyond the router.">
+      </picture>
+    </figure>
+  </section>
+
+  <section>
+    <h2>Evidence that holds up when someone checks it</h2>
+    <div class="cols">
+      <div><h3>One file for the ticket</h3><p>Export the period on screen as a single zip: the report, the packet captures and their analysis, the raw numbers as CSV, and ticket text ready to paste into a support chat.</p></div>
+      <div><h3>Honest about what it did not see</h3><p>Time when the computer was asleep, offline or not running pingocchio is marked as not monitored. It is never counted as an outage, and a disconnect on your side is never blamed on the line.</p></div>
+      <div><h3>Checkable</h3><p>The pack carries SHA-256 checksums and a plain description of how every number was measured. The thresholds are written down, so the other side can repeat the test.</p></div>
+      <div><h3>Patterns called out</h3><p>A link that stalls every thirty seconds. Incidents that keep to the clock. One resolver losing ten times more lookups than the others. The dashboard says so in a sentence before you go looking.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>It stays on your computer</h2>
+    <p>Everything is stored locally in SQLite. There is no account, no telemetry and no cloud service behind it. The probes talk to a handful of public services you can change, and the only heavy traffic is the load test, which you can turn off.</p>
+  </section>
+
+  <section id="install">
+    <h2>Install</h2>
+    <div class="install">
+      <pre>curl -fsSL https://raw.githubusercontent.com/ldejager/pingocchio/main/install.sh | sh</pre>
+      <p>Downloads the release for your machine and verifies its checksum. Or build it yourself with Go 1.26 or newer:</p>
+      <pre>go install github.com/ldejager/pingocchio@latest</pre>
+      <p>Then run <code>pingocchio</code> and open <code>http://127.0.0.1:8377</code>. macOS and Linux, on Intel and ARM. Version 0.1 was developed and tested on macOS; the Linux builds share all the measurement code, and their packet capture is new.</p>
+    </div>
+  </section>
+</main>
+
+<footer><div class="wrap">
+  <p>pingocchio is free software under the MIT license. Source, issues and releases are on <a href="https://github.com/ldejager/pingocchio">GitHub</a>.</p>
+  <p>The name is ping plus Pinocchio, whose nose grows when he lies. It began in 2015 as a script that graphed one cable modem's signal levels until the provider fixed the line.</p>
+</div></footer>
+</body>
+</html>

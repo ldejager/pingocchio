@@ -1,0 +1,5 @@
+pingocchio
+reports/
+dist/
+*.db
+*.pcap

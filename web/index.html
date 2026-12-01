@@ -1,0 +1,878 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pingocchio</title>
+<!--brand:favicon--><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3CclipPath id='r'%3E%3Crect width='64' height='64' rx='15'/%3E%3C/clipPath%3E%3Cg clip-path='url(%23r)'%3E%3Crect width='64' height='64' fill='%23ffd23f'/%3E%3Cpath d='M35.5 32H80' stroke='%23ff3b4e' stroke-width='5.6' fill='none'/%3E%3Ccircle cx='22' cy='32' r='13.5' fill='%23ffffff' stroke='%2320123a' stroke-width='5.6'/%3E%3Ccircle cx='25.78' cy='31.73' r='5.67' fill='%2320123a'/%3E%3C/g%3E%3C/svg%3E"><!--/brand:favicon-->
+<style>/*UPLOT_CSS*/</style>
+<style>
+@font-face{font-family:"Instrument Sans";font-weight:400 700;font-display:swap;src:url(data:font/woff2;base64,PG_FONT_B64) format("woff2")}
+:root{
+  color-scheme:light;
+  --page:#f3f4f5;--surface:#fff;--ink:#101214;--ink2:#4b5157;--muted:#7b8188;--line:#e4e7ea;--wash:rgba(16,18,20,.045);
+  --good:#0ca30c;--warning:#fab219;--critical:#d03b3b;--warn-ink:#8a5a00;--nose:#ff3b4e;
+  --tint-bad:rgba(208,59,59,.10);--tint-warn:rgba(250,178,25,.16);
+  --s1:#2a78d6;--s2:#eb6834;--s3:#1baf7a;--s4:#eda100;--s5:#e87ba4;--s6:#008300;--s7:#6250d6;--s8:#e34948;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+  color-scheme:dark;
+  --page:#0c0d0e;--surface:#151719;--ink:#eceef0;--ink2:#b3b8bd;--muted:#868c92;--line:#272a2e;--wash:rgba(236,238,240,.06);
+  --warn-ink:#fab219;--tint-bad:rgba(208,59,59,.20);--tint-warn:rgba(250,178,25,.14);
+  --s1:#3987e5;--s2:#d95926;--s3:#199e70;--s4:#c98500;--s5:#d55181;--s6:#0ca30c;--s7:#9085e9;--s8:#e66767;
+}}
+:root[data-theme=dark]{
+  color-scheme:dark;
+  --page:#0c0d0e;--surface:#151719;--ink:#eceef0;--ink2:#b3b8bd;--muted:#868c92;--line:#272a2e;--wash:rgba(236,238,240,.06);
+  --warn-ink:#fab219;--tint-bad:rgba(208,59,59,.20);--tint-warn:rgba(250,178,25,.14);
+  --s1:#3987e5;--s2:#d95926;--s3:#199e70;--s4:#c98500;--s5:#d55181;--s6:#0ca30c;--s7:#9085e9;--s8:#e66767;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:normal}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:6px}
+h1,h2,h3,p{margin:0}
+.wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+
+/* top bar */
+.bar{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--page) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.bar .wrap{display:flex;align-items:center;gap:12px 20px;flex-wrap:wrap;min-height:56px;padding-top:8px;padding-bottom:8px}
+.wm{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--ink);margin-right:auto;white-space:nowrap}
+.wm svg{height:27px;display:block;overflow:visible}
+.wm svg path{fill:none;stroke:currentColor;stroke-width:23;stroke-linecap:round;stroke-linejoin:round}
+.wm svg circle{fill:currentColor}
+.wm svg .nose{stroke:var(--nose);stroke-dasharray:100 100;stroke-dashoffset:calc(100 - var(--nose-len,24));transition:stroke-dashoffset 1.1s cubic-bezier(.2,.9,.25,1)}
+.wm small{font-weight:450;font-size:13px;color:var(--muted)}
+.seg{display:inline-flex;background:var(--wash);border-radius:9px;padding:3px;gap:2px;max-width:100%;overflow-x:auto;scrollbar-width:none}
+.seg::-webkit-scrollbar{display:none}
+.seg button{border:0;background:none;padding:4px 11px;border-radius:7px;font-size:13.5px;color:var(--ink2);white-space:nowrap}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed=true]{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 0 0 1px var(--line)}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:6px 12px;font-size:13.5px;text-decoration:none;color:var(--ink);display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.btn:hover{border-color:var(--muted)}
+.btn.solid{background:var(--ink);color:var(--surface);border-color:var(--ink);font-weight:600}
+.btn.solid:hover{opacity:.88}
+.btn[disabled]{opacity:.5;cursor:default}
+.live{font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.live::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--good)}
+.live.paused::before{background:var(--muted)}
+
+/* verdict */
+.verdict{padding:44px 0 30px}
+.period{font-size:13.5px;color:var(--muted);margin-bottom:10px}
+.verdict h1{font-size:clamp(28px,4.2vw,40px);line-height:1.08;letter-spacing:-.025em;font-weight:600;max-width:22ch;display:flex;gap:.35em;align-items:baseline}
+.verdict h1 svg{flex:none;width:.5em;height:.5em;transform:translateY(-.08em)}
+.v-sub{margin-top:12px;color:var(--ink2);max-width:68ch}
+.notes{list-style:none;margin:26px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:0 36px;max-width:1040px}
+.notes li{padding:13px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:18px 1fr;gap:2px 8px;align-items:start;align-content:start}
+.notes svg{width:11px;height:11px;margin-top:6px}
+.notes b{font-weight:600}
+.notes p{grid-column:2;color:var(--ink2);font-size:14px}
+.notes button{all:unset;cursor:pointer;font-weight:600}
+.notes button:hover{text-decoration:underline}
+
+/* lanes */
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.lines{padding:18px 0 8px;position:relative}
+.lines-head{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:0 20px 10px;flex-wrap:wrap}
+h2{font-size:16px;font-weight:600;letter-spacing:-.01em}
+.hint{font-size:13px;color:var(--muted)}
+.lane-grid{--label:176px;--val:150px}
+.lane,.axis-row{display:grid;grid-template-columns:var(--label) minmax(0,1fr) var(--val);align-items:center;padding:0 20px}
+.axis-row{height:22px}
+.axis{position:relative;height:22px;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.axis span{position:absolute;top:3px;transform:translateX(-50%);white-space:nowrap}
+.axis span::after{content:"";position:absolute;left:50%;top:17px;width:1px;height:5px;background:var(--line)}
+.lane{border-top:1px solid var(--line);min-height:52px}
+.lane-label{all:unset;cursor:pointer;display:flex;align-items:center;gap:9px;font-weight:550;padding:14px 8px 14px 0;font-size:14.5px}
+.lane-label svg{width:10px;height:10px;flex:none}
+.lane-label .chev{width:9px;height:9px;margin-left:2px;color:var(--muted);transition:transform .15s}
+.lane.open .chev{transform:rotate(90deg)}
+.lane-label:hover span{text-decoration:underline;text-underline-offset:3px}
+.strip{position:relative;height:40px;cursor:crosshair;touch-action:pan-y}
+.strip canvas{display:block;width:100%;height:40px}
+.strip.events{cursor:default}
+.strip .base{position:absolute;left:0;right:0;top:50%;height:1px;background:var(--line)}
+.mark{position:absolute;top:50%;transform:translate(-50%,-50%);font-size:11.5px;font-weight:600;line-height:1;padding:4px 6px;border-radius:6px;background:var(--surface);border:1px solid var(--line);white-space:nowrap}
+.mark.watch{border-color:var(--warning);color:var(--warn-ink)}
+.mark.bad{border-color:var(--critical);color:var(--critical)}
+.inc-bar{position:absolute;top:13px;height:14px;min-width:4px;border-radius:3px;background:var(--ink);border:0;padding:0;opacity:.82}
+.inc-bar:hover,.inc-bar:focus-visible{opacity:1;outline:2px solid var(--ink);outline-offset:2px}
+.lane-val{text-align:right;font-variant-numeric:tabular-nums;line-height:1.25;padding-left:12px}
+.lane-val b{font-weight:600;font-size:15px;display:block}
+.lane-val span{font-size:12.5px;color:var(--muted)}
+.lane-detail{border-top:1px solid var(--line);padding:18px 20px 22px;background:color-mix(in srgb,var(--page) 55%,var(--surface))}
+.lane-detail>p{max-width:76ch;color:var(--ink2);font-size:14px;margin-bottom:14px}
+.chart{margin-top:14px}
+.chart h3{font-size:14px;font-weight:600}
+.chart .hint{display:block;margin:1px 0 8px;max-width:86ch}
+.chart-tools{display:flex;justify-content:flex-end;margin-bottom:-6px}
+.crosshair{position:absolute;top:0;bottom:0;width:1px;background:var(--ink);opacity:.35;pointer-events:none;display:none;z-index:3}
+.sel{position:absolute;top:0;bottom:0;background:var(--wash);border-left:1px solid var(--muted);border-right:1px solid var(--muted);pointer-events:none;display:none;z-index:2}
+.legend{display:flex;gap:6px 18px;flex-wrap:wrap;padding:12px 20px 8px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);align-items:center}
+.legend i{display:inline-block;vertical-align:middle;margin-right:6px}
+.k-ok{width:16px;height:2px;background:var(--muted);opacity:.55}
+.k-slow{width:10px;height:5px;background:var(--warning);border-radius:1px}
+.k-bad{width:10px;height:8px;background:var(--critical);border-radius:1px}
+.k-inc{width:12px;height:9px;background:var(--ink);border-radius:2px;opacity:.82}
+.k-stall{width:2px;height:6px;background:var(--warning)}
+.legend .zoom{margin-left:auto}
+#tip{position:fixed;z-index:50;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.14);padding:10px 12px;font-size:13px;min-width:210px;display:none}
+#tip h4{margin:0 0 6px;font-size:12.5px;font-weight:500;color:var(--muted)}
+#tip div{display:grid;grid-template-columns:14px auto 1fr;gap:8px;align-items:center;line-height:1.55}
+#tip i{height:3px;border-radius:2px;background:var(--muted);opacity:.5}
+#tip i.l1{background:var(--warning);opacity:1;height:5px}
+#tip i.l2{background:var(--critical);opacity:1;height:7px}
+#tip b{font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
+#tip span{color:var(--ink2)}
+#tip p{margin:6px 0 0;color:var(--ink2);font-size:12.5px}
+
+/* incidents */
+section.block{margin-top:44px}
+.block-head{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;margin-bottom:12px}
+.block-head h2{margin-right:auto}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:none;border-radius:999px;padding:3px 11px;font-size:13px;color:var(--ink2)}
+.chip[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--surface);font-weight:600}
+.inc-list{list-style:none;margin:0;padding:0}
+.inc-list>li{border-top:1px solid var(--line)}
+.inc-list>li:last-child{border-bottom:1px solid var(--line)}
+.inc-row{all:unset;cursor:pointer;display:grid;grid-template-columns:104px 62px 132px minmax(0,1fr) auto;gap:14px;align-items:baseline;padding:12px 16px;width:100%;box-sizing:border-box;font-size:14.5px}
+.inc-row:hover{background:var(--wash)}
+.inc-row time{font-variant-numeric:tabular-nums;font-weight:550;white-space:nowrap}
+.inc-row .dur{color:var(--ink2);font-variant-numeric:tabular-nums}
+.inc-row .cause{font-weight:550}
+.inc-row .why{color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inc-row .tags{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.inc-row .chev{width:9px;height:9px;transition:transform .15s}
+li.open .inc-row .chev{transform:rotate(90deg)}
+.inc-body{padding:4px 16px 22px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:14px 44px}
+.inc-body h3{font-size:13px;font-weight:600;color:var(--muted);margin:10px 0 6px}
+.ev{list-style:none;margin:0;padding:0;font-size:13.5px}
+.ev li{display:grid;grid-template-columns:46px 1fr;gap:10px;padding:3px 0;color:var(--ink2)}
+.ev li time{color:var(--muted);font-variant-numeric:tabular-nums}
+.insights{list-style:none;margin:0;padding:0}
+.insights li{display:grid;grid-template-columns:16px 1fr;gap:1px 8px;padding:7px 0;font-size:14px}
+.insights svg{width:10px;height:10px;margin-top:6px}
+.insights b{font-weight:600}
+.insights p{grid-column:2;color:var(--ink2);font-size:13.5px}
+.insights.quiet b{font-weight:500}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.more-link{all:unset;cursor:pointer;color:var(--ink2);font-size:13.5px;padding:12px 16px;text-decoration:underline;text-underline-offset:3px}
+.empty{padding:22px 16px;color:var(--ink2);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+
+/* details */
+details.sec{border-top:1px solid var(--line)}
+details.sec:last-of-type{border-bottom:1px solid var(--line)}
+details.sec>summary{cursor:pointer;list-style:none;padding:14px 16px;font-weight:550;display:flex;gap:10px;align-items:center}
+details.sec>summary::-webkit-details-marker{display:none}
+details.sec>summary .chev{width:9px;height:9px;color:var(--muted);transition:transform .15s}
+details.sec[open]>summary .chev{transform:rotate(90deg)}
+details.sec>summary small{color:var(--muted);font-weight:400;font-size:13px;margin-left:auto}
+.sec-body{padding:2px 16px 22px;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500;font-size:12.5px;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;padding-right:14px;white-space:nowrap}
+td.k{white-space:nowrap}
+td.flag{font-weight:600}
+td .st{display:inline-flex;gap:6px;align-items:center}
+td .st svg{width:9px;height:9px}
+pre{white-space:pre-wrap;margin:6px 0 0;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink2)}
+.sec-body ul{margin:0;padding-left:18px;max-width:86ch;color:var(--ink2);font-size:14px}
+.sec-body li{margin:5px 0}
+details.inline>summary{cursor:pointer;color:var(--ink2)}
+footer{color:var(--muted);font-size:12.5px;padding:34px 0 48px}
+
+/* dialogs */
+dialog{border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);padding:0;width:min(680px,calc(100vw - 32px));box-shadow:0 24px 80px rgba(0,0,0,.28)}
+dialog::backdrop{background:rgba(10,12,14,.45)}
+.dlg{padding:22px 24px 24px}
+.dlg h2{font-size:19px;margin-bottom:4px}
+.dlg>p{color:var(--ink2);font-size:14px;margin-bottom:16px}
+.dlg-x{position:absolute;right:14px;top:12px;border:0;background:none;font-size:22px;line-height:1;color:var(--muted);padding:6px}
+.export-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px}
+.export-grid a,.export-grid button{border:1px solid var(--line);background:none;border-radius:10px;padding:12px 14px;text-align:left;text-decoration:none;color:var(--ink);display:block}
+.export-grid a:hover,.export-grid button:hover{border-color:var(--muted)}
+.export-grid .primary{grid-column:1/-1;background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.export-grid b{display:block;font-weight:600}
+.export-grid span{font-size:13px;opacity:.75}
+textarea{width:100%;height:210px;background:var(--page);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical}
+.dlg label{display:block;font-size:13px;color:var(--ink2);margin-bottom:4px}
+.dlg input[type=datetime-local]{width:100%;background:var(--page);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:9px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:60;max-width:calc(100vw - 32px)}
+#toast.on{opacity:1}
+.u-legend{font-size:12.5px;color:var(--ink2)}
+.u-legend .u-marker{border-radius:2px}
+.static .live-only{display:none!important}
+body:not(.static) .static-only{display:none!important}
+body.loading .panel,body.loading .inc-list{opacity:.6}
+
+@media (max-width:860px){
+  .lane-grid{--label:132px;--val:104px}
+  .inc-row{grid-template-columns:92px 54px minmax(0,1fr) auto}
+  .inc-row .why{display:none}
+  .inc-body{grid-template-columns:1fr}
+}
+@media (max-width:600px){
+  .wrap{padding:0 16px}
+  .lane,.axis-row{grid-template-columns:minmax(0,1fr) auto;padding:0 14px}
+  .lane .strip,.axis-row .axis{grid-column:1/-1;grid-row:2}
+  .axis-row>:first-child,.axis-row>:last-child{display:none}
+  .lane-detail{padding:16px 14px}
+  .lines-head,.legend{padding-left:14px;padding-right:14px}
+  .export-grid,.two{grid-template-columns:1fr}
+  .verdict{padding-top:30px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{
+  :root{color-scheme:light;--page:#fff;--surface:#fff;--ink:#101214;--ink2:#3c4146;--muted:#6b7177;--line:#d9dde1;--wash:transparent;--warn-ink:#8a5a00;--tint-bad:rgba(208,59,59,.10);--tint-warn:rgba(250,178,25,.16);
+    --s1:#2a78d6;--s2:#eb6834;--s3:#1baf7a;--s4:#eda100;--s5:#e87ba4;--s6:#008300;--s7:#6250d6;--s8:#e34948}
+  body{font-size:12.5px}
+  .bar{position:static;backdrop-filter:none}
+  .no-print,.seg,.btn,.chips,.more-link,.chev,#tip{display:none!important}
+  .wrap{max-width:none;padding:0}
+  .lane,.inc-list>li,.chart,tr,.notes li{break-inside:avoid}
+  .verdict{padding:18px 0}
+  section.block{margin-top:26px}
+}
+</style>
+</head>
+<body class="loading">
+<script>
+// ?theme=light or ?theme=dark overrides the system setting and is remembered.
+(() => { let t = new URLSearchParams(location.search).get("theme");
+  try { if (t) localStorage.setItem("pg-theme", t); else t = localStorage.getItem("pg-theme"); } catch (e) {}
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; })();
+</script>
+<header class="bar"><div class="wrap">
+  <a class="wm" href="#" aria-label="pingocchio" title="The nose grows with the trouble found"><!--brand:wordmark--><svg viewBox="-17.5 -116.5 1154.91 233" aria-hidden="true"><path d="M917.11 0H1119.91" class="nose" pathLength="100" stroke-width="23" stroke-linecap="round" fill="none"/><path d="M0 -39V99M0 0a39 39 0 1 0 78 0a39 39 0 1 0 -78 0M115 -39V39M159 -39V39M159 -4a35 35 0 0 1 70 0V39M266 0a39 39 0 1 0 78 0a39 39 0 1 0 -78 0M344 -39V60A39 39 0 0 1 270.57 78.31M381 0a39 39 0 1 0 78 0a39 39 0 1 0 -78 0M558.05 -27.09A39 39 0 1 0 558.05 27.09M654.11 -27.09A39 39 0 1 0 654.11 27.09M688.11 -99V39M688.11 -4a35 35 0 0 1 70 0V39M802.11 -39V39M839.11 0a39 39 0 1 0 78 0a39 39 0 1 0 -78 0" stroke="currentColor" stroke-width="23" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="115" cy="-76" r="14.26" fill="currentColor"/><circle cx="802.11" cy="-76" r="14.26" fill="currentColor"/><circle cx="885.91" cy="-1.17" r="14.04" fill="currentColor"/></svg><!--/brand:wordmark--><small class="static-only">evidence report</small></a>
+  <div class="seg live-only" id="ranges" role="group" aria-label="Period">
+    <button data-r="3600000">1 hour</button><button data-r="21600000">6 hours</button><button data-r="86400000">24 hours</button><button data-r="604800000">7 days</button><button data-r="2592000000">30 days</button><button id="custom-open">Custom</button>
+  </div>
+  <span class="live live-only" id="live">Live</span>
+  <button class="btn solid no-print" id="export-open">Export for support</button>
+</div></header>
+
+<main class="wrap">
+  <section class="verdict">
+    <p class="period" id="period"></p>
+    <h1 id="v-title"></h1>
+    <p class="v-sub" id="v-sub"></p>
+    <ul class="notes" id="notes"></ul>
+  </section>
+
+  <section class="panel lines" id="lines">
+    <div class="lines-head"><h2>Where and when</h2><span class="hint no-print">One row per layer, from your own router outward. Open a row for its charts.<span class="live-only"> Drag across the timeline to zoom.</span></span></div>
+    <div class="lane-grid" id="lane-grid"></div>
+    <div class="legend">
+      <span><i class="k-ok"></i>fine</span><span><i class="k-slow"></i>slow</span><span><i class="k-bad"></i>failing</span><span><i class="k-inc"></i>incident</span><span id="k-stall" hidden><i class="k-stall"></i>stall under a second</span><span>blank: not monitored</span>
+      <button class="btn zoom no-print" id="zoom-reset" hidden></button>
+    </div>
+  </section>
+
+  <section class="block" id="incidents">
+    <div class="block-head">
+      <h2 id="inc-title">Incidents</h2>
+      <div class="chips no-print" id="inc-chips"></div>
+      <button class="btn live-only" id="cap-now" title="Saves and analyses the packets pingocchio recorded over the last 5 minutes">Feels slow right now? Capture the last 5 minutes</button>
+    </div>
+    <ol class="inc-list" id="inc-list"></ol>
+  </section>
+
+  <section class="block">
+    <div class="block-head"><h2>Details</h2></div>
+    <details class="sec" id="sec-load"><summary><svg class="chev" viewBox="0 0 10 10"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Speed and latency under load<small></small></summary><div class="sec-body"></div></details>
+    <details class="sec" id="sec-captures"><summary><svg class="chev" viewBox="0 0 10 10"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Packet captures<small></small></summary><div class="sec-body"></div></details>
+    <details class="sec" id="sec-numbers"><summary><svg class="chev" viewBox="0 0 10 10"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>All numbers<small></small></summary><div class="sec-body"></div></details>
+    <details class="sec" id="sec-events"><summary><svg class="chev" viewBox="0 0 10 10"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Events and traceroutes<small></small></summary><div class="sec-body"></div></details>
+    <details class="sec" id="sec-method"><summary><svg class="chev" viewBox="0 0 10 10"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>How this is measured</summary><div class="sec-body"></div></details>
+  </section>
+  <footer id="foot"></footer>
+</main>
+
+<div id="tip" role="status"></div>
+<div id="toast" role="status"></div>
+
+<dialog id="export"><div class="dlg">
+  <button class="dlg-x" data-close aria-label="Close">&times;</button>
+  <h2>Export for support</h2>
+  <p id="export-period"></p>
+  <div class="export-grid">
+    <a class="primary live-only" id="dl-zip" href="#"><b>Download the evidence pack</b><span>One zip: the report, CSV data, packet captures, ticket text and checksums. Attach it to the ticket.</span></a>
+    <a class="live-only" id="dl-html" href="#"><b>Report only</b><span>A single HTML file that opens offline</span></a>
+    <button id="do-print"><b>Print or save as PDF</b><span>A clean layout sized for paper</span></button>
+  </div>
+  <label for="ticket">Ticket text, ready to paste into a chat or email</label>
+  <textarea id="ticket" readonly></textarea>
+  <div class="actions"><button class="btn solid" id="copy">Copy ticket text</button></div>
+</div></dialog>
+
+<dialog id="custom"><div class="dlg">
+  <button class="dlg-x" data-close aria-label="Close">&times;</button>
+  <h2>Custom period</h2>
+  <p>Pick the hours when the connection felt bad. Everything on the page, and every export, follows this period.</p>
+  <div class="two"><div><label for="c-from">From</label><input type="datetime-local" id="c-from"></div><div><label for="c-to">To</label><input type="datetime-local" id="c-to"></div></div>
+  <div class="actions"><button class="btn solid" id="c-apply">Show this period</button></div>
+</div></dialog>
+
+<script type="text/plain" id="licenses">PG_NOTICES</script>
+<script>/*UPLOT_JS*/</script>
+<script>
+const STATIC = /*PG_DATA*/null;
+const $ = id => document.getElementById(id);
+const RANGES = {3600000:"the last hour",21600000:"the last 6 hours",86400000:"the last 24 hours",604800000:"the last 7 days",2592000000:"the last 30 days"};
+let range = 86400000, custom = null, agg = "max", cur = null, timer = null;
+let incFilter = "all", incLimit = 8, printing = false;
+const openLanes = new Set(), openIncs = new Set(), plots = new Map(), chartCache = new Map();
+
+/* ---------- small helpers ---------- */
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "html") e.innerHTML = v; else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(c));
+  return e;
+}
+const GLYPH = {
+  bad:   '<svg viewBox="0 0 10 10" aria-hidden="true"><rect x="1.6" y="1.6" width="6.8" height="6.8" rx="1" transform="rotate(45 5 5)" fill="var(--critical)"/></svg>',
+  watch: '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 .9l4.6 8.2H.4z" fill="var(--warning)"/></svg>',
+  good:  '<svg viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.4" fill="none" stroke="var(--good)" stroke-width="1.7"/></svg>',
+  info:  '<svg viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="2.1" fill="var(--muted)"/></svg>',
+  na:    '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5h6" stroke="var(--muted)" stroke-width="1.7" stroke-linecap="round"/></svg>',
+};
+const glyph = level => h("span", {html: GLYPH[level] || GLYPH.info, style: "display:contents"});
+const CHEV = '<svg class="chev" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const STATUS = {good: "Fine", watch: "Watch", bad: "Problem", na: "No data"};
+const CAUSE = {lan: "Home network", isp: "ISP path", dns: "DNS", "dns-router": "Router DNS", resolver: "One resolver", destination: "One destination"};
+const CAUSE_IN = {lan: "home network", isp: "ISP path", dns: "DNS", "dns-router": "router DNS", resolver: "one DNS resolver", destination: "one destination"};
+const KIND = {gateway: "Home router", "isp-hop": "First ISP router", icmp: "Ping", fast: "Ping, ten a second",dns: "DNS lookup", dns_tcp: "DNS over TCP", tcp: "TCP connect", http_dns: "Page: DNS", http_tcp: "Page: connect", http_tls: "Page: TLS", http_ttfb: "Page: first byte", http_total: "Page: total", heartbeat: "Open connection", wan_rx_mbps: "Download", wan_tx_mbps: "Upload"};
+const LANE_KINDS = {lan: r => (r.kind === "icmp" || r.kind === "fast") && r.target === "gateway",isp: r => r.kind === "icmp" && r.target !== "gateway", dns: r => r.kind === "dns" || r.kind === "dns_tcp",
+  tcp: r => r.kind === "tcp", web: r => r.kind.startsWith("http_"), open: r => r.kind === "heartbeat"};
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const GLIDE = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"; // no animated scrolling for people who asked for less motion
+const pad = n => String(n).padStart(2, "0");
+const hm = ms => { const d = new Date(ms); return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const dayHm = ms => { const d = new Date(ms); return DAYS[d.getDay()] + " " + d.getDate() + " " + MONTHS[d.getMonth()] + ", " + hm(ms); };
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+const when = ms => sameDay(ms, Date.now()) ? hm(ms) : DAYS[new Date(ms).getDay()] + " " + hm(ms);
+const fmtMs = v => v == null ? "" : v >= 10000 ? Math.round(v / 1000) + " s" : v >= 1000 ? (v / 1000).toFixed(1) + " s" : v >= 10 ? Math.round(v) + " ms" : v.toFixed(1) + " ms";
+const num = n => Number(n).toLocaleString("en-US");
+const mins = ms => { const m = Math.round(ms / 60000); return m >= 120 ? (m / 60).toFixed(1) + " h" : m + " min"; };
+const primary = cls => { const p = cls.split("+"); return p.includes("lan") ? "lan" : p.includes("isp") ? "isp" : (p.includes("dns") || p.includes("dns-router")) ? "dns" : p.includes("resolver") ? "resolver" : "destination"; };
+const toLocal = ms => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+function toast(msg, ms = 2600) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), ms); }
+const bounds = () => { const to = custom ? custom.to : Date.now(); return [custom ? custom.from : to - range, to]; };
+
+/* ---------- data ---------- */
+async function load() {
+  if (STATIC) { render(STATIC); document.body.classList.remove("loading"); return; }
+  const [from, to] = bounds();
+  document.body.classList.add("loading");
+  try {
+    const r = await fetch(`/api/bundle?from=${Math.round(from)}&to=${Math.round(to)}&agg=${agg}`);
+    if (!r.ok) throw new Error(await r.text());
+    render(await r.json());
+  } catch (e) {
+    $("v-title").textContent = "The dashboard cannot reach the collector";
+    $("v-sub").textContent = "Check that pingocchio is still running, then reload. (" + e.message + ")";
+  }
+  document.body.classList.remove("loading");
+  schedule();
+}
+function schedule() {
+  clearTimeout(timer);
+  if (STATIC || custom) return;
+  const every = range <= 21600000 ? 15000 : range <= 86400000 ? 60000 : 300000;
+  timer = setTimeout(() => document.visibilityState === "visible" && !dragging ? load() : schedule(), every);
+}
+async function chartData(id) {
+  if (STATIC) return (STATIC.charts || []).find(c => c.id === id);
+  const key = [id, cur.from, cur.to, agg].join("|");
+  if (!chartCache.has(key)) {
+    if (chartCache.size > 40) chartCache.clear();
+    chartCache.set(key, fetch(`/api/chart?id=${id}&from=${cur.from}&to=${cur.to}&agg=${agg}`).then(r => r.json()));
+  }
+  return chartCache.get(key);
+}
+
+/* ---------- render ---------- */
+function render(b) {
+  cur = b;
+  document.body.classList.toggle("static", !!b.static);
+  const span = `${dayHm(b.from)} to ${sameDay(b.from, b.to) ? hm(b.to) : dayHm(b.to)}`;
+  $("period").textContent = b.static ? `${span}, ${b.timezone}. Generated ${dayHm(b.generated)}.`
+    : custom ? span : `${RANGES[range][0].toUpperCase() + RANGES[range].slice(1)}, ${span}`;
+  document.title = b.static ? `pingocchio report, ${span}` : "pingocchio";
+  // the wordmark's nose: as long as the trouble found in this period
+  document.documentElement.style.setProperty("--nose-len", {good: 24, watch: 56, bad: 100}[b.verdict.level] || 24);
+  const vt = $("v-title"); vt.replaceChildren(glyph(b.verdict.level === "na" ? "na" : b.verdict.level), h("span", {}, b.verdict.title));
+  $("v-sub").textContent = b.verdict.sub;
+  $("notes").replaceChildren(...(b.notes || []).map(n => h("li", {}, glyph(n.level),
+    n.lane ? h("button", {onclick: () => openLane(n.lane)}, n.title) : h("b", {}, n.title), h("p", {}, n.detail))));
+  renderLanes(b);
+  renderIncidents(b);
+  renderDetails(b);
+  renderExport(b);
+  if (!render.linked) { render.linked = true; followHash(); }
+  $("foot").textContent = `pingocchio ${b.version || ""}. ` + (b.static ? "" : "All data stays on this computer. " + (b.info.capture_status || "") + " ") + "Charts by uPlot, typeface Instrument Sans; their licenses are inside this page.";
+  syncControls();
+}
+
+function syncControls() {
+  document.querySelectorAll("#ranges [data-r]").forEach(x => x.setAttribute("aria-pressed", String(!custom && +x.dataset.r === range)));
+  $("custom-open").setAttribute("aria-pressed", String(!!custom));
+  $("live").textContent = custom ? "Fixed period" : "Live";
+  $("live").classList.toggle("paused", !!custom);
+  const zr = $("zoom-reset");
+  zr.hidden = !custom || !!STATIC;
+  zr.textContent = "Back to " + RANGES[range];
+}
+
+/* ---------- lanes ---------- */
+const xOf = (b, t) => (t - b.lane_t[0]) / (b.lane_t.length * b.lane_bucket);
+
+function ticks(b) {
+  const t0 = b.lane_t[0], t1 = t0 + b.lane_t.length * b.lane_bucket, span = t1 - t0;
+  const steps = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080].map(m => m * 60000);
+  const step = steps.find(s => span / s <= 9) || steps[steps.length - 1];
+  const out = [];
+  const d = new Date(t0);
+  if (step >= 86400000) d.setHours(0, 0, 0, 0); else d.setMinutes(0, 0, 0);
+  for (let t = d.getTime(); t < t1; t += step) {
+    if (t <= t0 + span * 0.02 || t >= t1 - span * 0.02) continue;
+    const dt = new Date(t);
+    const label = step >= 86400000 ? DAYS[dt.getDay()] + " " + dt.getDate()
+      : (dt.getHours() === 0 && dt.getMinutes() === 0 ? DAYS[dt.getDay()] + " " : "") + hm(t);
+    out.push([xOf(b, t), label]);
+  }
+  return out;
+}
+
+function renderLanes(b) {
+  const grid = $("lane-grid");
+  const ids = "axis,inc," + b.lanes.map(l => l.id).join(",");
+  if (grid.dataset.ids !== ids) {
+    grid.dataset.ids = ids;
+    grid.replaceChildren(
+      h("div", {class: "axis-row"}, h("span"), h("div", {class: "axis", id: "axis"}), h("span")),
+      h("div", {class: "lane", id: "lane-inc"}, h("div", {class: "lane-label", style: "cursor:default"}, glyph("info"), h("span", {}, "Incidents")),
+        h("div", {class: "strip events", id: "strip-inc"}), h("div", {class: "lane-val", id: "val-inc"})),
+      ...b.lanes.flatMap(l => {
+        const series = !!l.levels;
+        return [h("div", {class: "lane", id: "lane-" + l.id},
+          h("button", {class: "lane-label", "aria-expanded": "false", "aria-controls": "detail-" + l.id, onclick: () => toggleLane(l.id)}, h("span", {style: "display:contents", class: "g"}), h("span", {class: "t"}), h("span", {html: CHEV, style: "display:contents"})),
+          series ? h("div", {class: "strip", "data-lane": l.id}, h("canvas", {height: 40}), h("div", {class: "crosshair"}), h("div", {class: "sel"}))
+                 : h("div", {class: "strip events", id: "strip-" + l.id}),
+          h("div", {class: "lane-val"}, h("b"), h("span"))),
+          h("div", {class: "lane-detail", id: "detail-" + l.id, hidden: true})];
+      }));
+    grid.querySelectorAll(".strip[data-lane]").forEach(wireStrip);
+  }
+  $("axis").replaceChildren(...ticks(b).map(([x, label]) => h("span", {style: `left:${(x * 100).toFixed(2)}%`}, label)));
+
+  // incidents row
+  const incs = b.incidents || [];
+  $("strip-inc").replaceChildren(h("div", {class: "base"}), ...incs.map(i => {
+    const x0 = Math.max(0, xOf(b, i.start)), x1 = Math.min(1, xOf(b, i.end));
+    if (x1 <= 0 || x0 >= 1) return null;
+    return h("button", {class: "inc-bar", style: `left:${(x0 * 100).toFixed(3)}%;width:${((x1 - x0) * 100).toFixed(3)}%`,
+      title: `${when(i.start)}, ${mins(i.end - i.start)}, ${CAUSE[primary(i.class)]}`, "aria-label": `Incident at ${when(i.start)}, ${CAUSE[primary(i.class)]}`, onclick: () => showIncident(i.id)});
+  }));
+  const deg = incs.reduce((s, i) => s + i.end - i.start, 0);
+  $("val-inc").replaceChildren(h("b", {}, String(incs.length)), h("span", {}, incs.length ? mins(deg) + " degraded" : "none"));
+
+  $("k-stall").hidden = !b.lanes.some(l => (l.stalls || []).some(Boolean));
+  for (const l of b.lanes) {
+    const row = $("lane-" + l.id);
+    row.querySelector(".g").replaceChildren(glyph(l.status));
+    row.querySelector(".t").textContent = l.title;
+    row.querySelector(".lane-label").title = STATUS[l.status] + ". " + l.explain;
+    row.querySelector(".lane-val b").textContent = l.value;
+    row.querySelector(".lane-val span").textContent = l.detail;
+    if (l.levels) drawLane(row.querySelector("canvas"), l);
+    else drawEventLane($("strip-" + l.id), l, b);
+    if (openLanes.has(l.id)) fillDetail(l);
+  }
+}
+
+function drawLane(cv, l) {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth || cv.parentElement.clientWidth, H = 40;
+  if (!w) return;
+  cv.width = Math.round(w * dpr); cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, w, H);
+  const n = l.levels.length, bw = w / n, railY = H - 6, top = 4, plotH = railY - top - 5;
+  const cInk = css("--ink2"), cMuted = css("--muted"), cWarn = css("--warning"), cBad = css("--critical");
+  // tinted columns behind trouble, so the eye lands on it from across the page
+  for (let i = 0; i < n; i++) {
+    if (l.levels[i] < 1) continue;
+    g.fillStyle = css(l.levels[i] === 2 ? "--tint-bad" : "--tint-warn");
+    g.fillRect(i * bw, 0, Math.max(bw, 1), railY - 3);
+  }
+  // the line itself: thin when fine, a block when not, absent when not monitored
+  const gap = bw > 4 ? 1 : 0;
+  for (let i = 0; i < n; i++) {
+    const lv = l.levels[i]; if (lv < 0) continue;
+    const x = i * bw;
+    if (lv === 0) { g.globalAlpha = .5; g.fillStyle = cMuted; g.fillRect(x, railY + 2, bw + .5, 1.5); g.globalAlpha = 1; }
+    else if (lv === 1) { g.fillStyle = cWarn; g.fillRect(x, railY, Math.max(bw - gap, 1.5), 5); }
+    else { g.fillStyle = cBad; g.fillRect(x, railY - 3, Math.max(bw - gap, 1.5), 8); }
+  }
+  // trace of the worst response time in each interval
+  let max = l.floor || 1;
+  for (const v of l.vals) if (v != null && v > max) max = v;
+  max *= 1.04;
+  g.strokeStyle = cInk; g.fillStyle = cInk; g.lineWidth = 1.5; g.lineJoin = "round"; g.lineCap = "round";
+  let run = [];
+  const flush = () => {
+    if (run.length === 1) { g.beginPath(); g.arc(run[0][0], run[0][1], 1.2, 0, 7); g.fill(); }
+    else if (run.length > 1) { g.beginPath(); run.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); }
+    run = [];
+  };
+  for (let i = 0; i < n; i++) {
+    const v = l.vals[i];
+    if (v == null) { flush(); continue; }
+    run.push([(i + .5) * bw, top + (1 - Math.min(v / max, 1)) * plotH]);
+  }
+  flush();
+  // sub-second stalls the ten-a-second ping caught: a tick along the top edge
+  if (l.stalls) {
+    g.fillStyle = cWarn;
+    for (let i = 0; i < n; i++) if (l.stalls[i] > 0) g.fillRect(Math.round((i + .5) * bw) - 1, 0, 2, l.stall_ms[i] >= 500 ? 6 : 4);
+  }
+}
+
+function drawEventLane(strip, l, b) {
+  const kids = [h("div", {class: "base"})];
+  let lastX = -1;
+  if (l.id === "load") for (const t of [...(b.loadtests || [])].reverse()) {
+    const x = xOf(b, t.start); if (x < 0 || x > 1 || x - lastX < .03) continue; // skip marks that would overlap
+    lastX = x;
+    const st = "DF".includes(t.grade) ? "bad" : "BC".includes(t.grade) ? "watch" : "";
+    kids.push(h("span", {class: "mark " + st, style: `left:${(x * 100).toFixed(2)}%`,
+      title: `${when(t.start)}: ${Math.round(t.down_mbps)} Mbps down, ${Math.round(t.up_mbps)} Mbps up; latency ${Math.round(t.idle_p50)} ms idle, ${Math.round(Math.max(t.down_p95, t.up_p95))} ms when busy`}, t.grade));
+  }
+  if (l.id === "router") for (const e of b.events || []) {
+    if (!["wan-reconnect", "wan-link", "wan-status"].includes(e.kind)) continue;
+    const x = xOf(b, e.ts); if (x < 0 || x > 1) continue;
+    kids.push(h("span", {class: "mark bad", style: `left:${(x * 100).toFixed(2)}%`, title: `${when(e.ts)}: ${e.detail}`}, "drop"));
+  }
+  strip.replaceChildren(...kids);
+}
+
+/* hover and drag-to-zoom across every strip */
+let dragging = null;
+function wireStrip(strip) {
+  const idx = e => { const r = strip.getBoundingClientRect(); return [Math.max(0, Math.min(cur.lane_t.length - 1, Math.floor((e.clientX - r.left) / r.width * cur.lane_t.length))), r]; };
+  strip.addEventListener("pointermove", e => {
+    if (!cur) return;
+    const [i, r] = idx(e);
+    const x = (i + .5) / cur.lane_t.length * r.width;
+    document.querySelectorAll(".strip[data-lane]").forEach(s => {
+      const ch = s.querySelector(".crosshair"); ch.style.display = "block"; ch.style.left = x + "px";
+      if (dragging) { const a = Math.min(dragging.i, i), z = Math.max(dragging.i, i); const sel = s.querySelector(".sel"); sel.style.display = "block"; sel.style.left = a / cur.lane_t.length * r.width + "px"; sel.style.width = (z - a + 1) / cur.lane_t.length * r.width + "px"; }
+    });
+    showTip(i, e);
+  });
+  strip.addEventListener("pointerleave", () => { if (!dragging) clearHover(); });
+  strip.addEventListener("pointerdown", e => { if (STATIC || e.button) return; dragging = {i: idx(e)[0]}; strip.setPointerCapture(e.pointerId); });
+  strip.addEventListener("pointerup", e => {
+    if (!dragging) return;
+    const a = Math.min(dragging.i, idx(e)[0]), z = Math.max(dragging.i, idx(e)[0]);
+    dragging = null; clearHover();
+    if (z > a) { custom = {from: cur.lane_t[a], to: Math.min(cur.lane_t[z] + cur.lane_bucket, Date.now())}; load(); }
+  });
+  strip.addEventListener("pointercancel", () => { dragging = null; clearHover(); });
+}
+function clearHover() {
+  document.querySelectorAll(".crosshair,.sel").forEach(x => x.style.display = "none");
+  $("tip").style.display = "none";
+}
+function showTip(i, e) {
+  const b = cur, t = b.lane_t[i], tip = $("tip");
+  const rows = b.lanes.filter(l => l.levels).map(l => {
+    const lv = l.levels[i], v = l.vals[i];
+    const stalls = l.stalls && l.stalls[i] ? `, ${l.stalls[i]} ${l.stalls[i] === 1 ? "stall" : "stalls"} up to ${fmtMs(l.stall_ms[i])}` : "";
+    const text = lv < 0 ? "not monitored" : fmtMs(v) + (l.fails[i] ? ", " + l.fails[i] + " failed" : "") + stalls;
+    return h("div", {}, h("i", {class: "l" + lv}), h("b", {}, text), h("span", {}, l.title));
+  });
+  const here = (b.incidents || []).filter(x => x.start < t + b.lane_bucket && x.end > t);
+  tip.replaceChildren(h("h4", {}, `${when(t)} to ${hm(t + b.lane_bucket)}`), ...rows,
+    here.length ? h("p", {}, here.length === 1 ? `Incident: ${CAUSE[primary(here[0].class)]}` : `${here.length} incidents`) : null);
+  tip.style.display = "block";
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  tip.style.left = Math.max(8, Math.min(window.innerWidth - tw - 8, e.clientX + 16)) + "px";
+  tip.style.top = Math.max(8, Math.min(window.innerHeight - th - 8, e.clientY + 18)) + "px";
+}
+
+/* lane detail */
+function toggleLane(id) { openLanes.has(id) ? closeLane(id) : openLane(id); }
+function closeLane(id) {
+  openLanes.delete(id);
+  $("lane-" + id).classList.remove("open");
+  $("lane-" + id).querySelector(".lane-label").setAttribute("aria-expanded", "false");
+  const d = $("detail-" + id); d.hidden = true;
+  for (const [k, p] of plots) if (k.startsWith(id + ":")) { p.destroy(); plots.delete(k); }
+  d.replaceChildren();
+}
+function openLane(id) {
+  const l = cur.lanes.find(x => x.id === id); if (!l) return;
+  openLanes.add(id);
+  const row = $("lane-" + id); row.classList.add("open");
+  row.querySelector(".lane-label").setAttribute("aria-expanded", "true");
+  $("detail-" + id).hidden = false;
+  fillDetail(l);
+  if (!printing) row.scrollIntoView({behavior: GLIDE, block: "nearest"});
+}
+function fillDetail(l) {
+  const d = $("detail-" + l.id), b = cur;
+  for (const [k, p] of plots) if (k.startsWith(l.id + ":")) { p.destroy(); plots.delete(k); }
+  const kids = [h("p", {}, `${STATUS[l.status]}. ${l.explain}`)];
+  if ((l.charts || []).length && l.id !== "router")
+    kids.push(h("div", {class: "chart-tools no-print"}, h("div", {class: "seg", role: "group", "aria-label": "Chart values"},
+      h("button", {"aria-pressed": String(agg === "max"), onclick: () => setAgg("max")}, "Worst in each interval"),
+      h("button", {"aria-pressed": String(agg === "avg"), onclick: () => setAgg("avg")}, "Typical"))));
+  const boxes = (l.charts || []).map(cid => { const box = h("div", {class: "chart"}); kids.push(box); return [cid, box]; });
+  if (l.id === "load") kids.push(loadTable(b));
+  const rows = LANE_KINDS[l.id] ? (b.summary || []).filter(LANE_KINDS[l.id]) : [];
+  if (rows.length) kids.push(h("div", {style: "overflow-x:auto;margin-top:16px"}, numbersTable(rows)));
+  d.replaceChildren(...kids);
+  for (const [cid, box] of boxes) chartData(cid).then(c => drawChart(l.id, c, box));
+}
+function setAgg(a) { agg = a; try { localStorage.setItem("pg-agg", a); } catch (e) {} for (const id of openLanes) { const l = cur.lanes.find(x => x.id === id); if (l) fillDetail(l); } }
+
+function bandsPlugin(b) {
+  return {hooks: {drawClear: u => {
+    const g = u.ctx, {left, top, width, height} = u.bbox;
+    const paint = (s, e, color) => {
+      let x0 = u.valToPos(s / 1000, "x", true), x1 = u.valToPos(e / 1000, "x", true);
+      if (x1 < left || x0 > left + width) return;
+      x0 = Math.max(x0, left); x1 = Math.min(x1, left + width);
+      g.fillStyle = color; g.fillRect(x0, top, Math.max(x1 - x0, 2), height);
+    };
+    (b.incidents || []).forEach(i => paint(i.start, i.end, css("--tint-bad")));
+  }}};
+}
+function drawChart(laneId, c, box) {
+  if (!c || !box.isConnected) return;
+  const b = cur, unit = c.unit || "ms";
+  box.replaceChildren(h("h3", {}, c.title), h("span", {class: "hint"}, c.hint + " Shaded bands are incidents."));
+  if (!(c.series || []).some(s => s.values.some(v => v != null))) {
+    box.append(h("p", {class: "hint", style: "padding:26px 0"}, c.id === "wan" ? "The router has not reported traffic counters for this period." : "No data in this period yet."));
+    return;
+  }
+  const el = h("div"); box.append(el);
+  const axis = {stroke: css("--muted"), grid: {stroke: css("--line"), width: 1}, ticks: {stroke: css("--line"), width: 1}, font: '12px "Instrument Sans", system-ui, sans-serif'};
+  const spanMs = b.to - b.from;
+  const xTick = s => { const ms = s * 1000, d = new Date(ms); return spanMs > 3 * 86400000 ? DAYS[d.getDay()] + " " + d.getDate() : (d.getHours() === 0 && d.getMinutes() === 0 ? DAYS[d.getDay()] + " " : "") + hm(ms); };
+  const u = new uPlot({
+    width: printing ? 700 : Math.max(280, box.clientWidth), height: 210,
+    scales: {x: {time: true}, y: {range: (u, min, max) => [0, Math.max((max || 0) * 1.08, unit === "ms" ? 10 : 1)]}},
+    axes: [{...axis, values: (u, v) => v.map(xTick)}, {...axis, size: 54, values: (u, v) => v.map(x => unit === "ms" && x >= 1000 ? (x / 1000) + " s" : x)}],
+    series: [{label: "Time", value: (u, v) => v == null ? "" : when(v * 1000)}, ...c.series.map((s, i) => ({label: KIND[s.name] || s.name, stroke: css("--s" + (i % 8 + 1)), width: 1.5, spanGaps: false,
+      points: {show: false}, value: (u, v) => v == null ? "" : unit === "ms" ? fmtMs(v) : v.toFixed(1) + " " + unit}))],
+    plugins: [bandsPlugin(b)], cursor: {sync: {key: "pg"}, drag: {x: false, y: false}, points: {size: 7}}, legend: {live: !printing},
+  }, [c.t.map(t => t / 1000), ...c.series.map(s => s.values)], el);
+  plots.set(laneId + ":" + c.id, u);
+}
+
+/* ---------- incidents ---------- */
+const capFor = (b, id) => (b.captures || []).find(c => c.incident === id);
+function renderIncidents(b) {
+  const all = b.incidents || [];
+  $("inc-title").textContent = all.length ? `Incidents (${all.length})` : "Incidents";
+  const counts = {};
+  all.forEach(i => { const p = primary(i.class); counts[p] = (counts[p] || 0) + 1; });
+  const chips = all.length > 1 && Object.keys(counts).length > 1 ? [["all", "All"], ...["isp", "lan", "dns", "resolver", "destination"].filter(k => counts[k]).map(k => [k, `${CAUSE[k]} ${counts[k]}`])] : [];
+  if (!chips.some(c => c[0] === incFilter)) incFilter = "all";
+  $("inc-chips").replaceChildren(...chips.map(([k, label]) => h("button", {class: "chip", "aria-pressed": String(incFilter === k), onclick: () => { incFilter = k; incLimit = 8; renderIncidents(cur); }}, label)));
+  const list = $("inc-list");
+  if (!all.length) { list.replaceChildren(h("li", {class: "empty", style: "list-style:none"}, "Nothing crossed the incident thresholds in this period. The rows above still show every slow moment.")); return; }
+  const shown = all.filter(i => incFilter === "all" || primary(i.class) === incFilter);
+  const lim = printing ? 40 : incLimit;
+  const items = shown.slice(0, lim).map(i => incidentItem(b, i));
+  if (shown.length > lim) items.push(h("li", {style: "list-style:none"}, h("button", {class: "more-link no-print", onclick: () => { incLimit += 25; renderIncidents(cur); }}, `Show ${Math.min(25, shown.length - lim)} more of ${shown.length}`)));
+  list.replaceChildren(...items);
+}
+function incidentItem(b, i) {
+  const p = primary(i.class), lines = i.reasons.split("\n"), cap = capFor(b, i.id), open = openIncs.has(i.id) || printing;
+  const first = headline(lines, p);
+  const li = h("li", {id: "inc-" + i.id, class: open ? "open" : ""},
+    h("button", {class: "inc-row", "aria-expanded": String(open), onclick: () => { openIncs.has(i.id) ? openIncs.delete(i.id) : openIncs.add(i.id); renderIncidents(cur); }},
+      h("time", {}, when(i.start)), h("span", {class: "dur"}, mins(i.end - i.start)), h("span", {class: "cause"}, CAUSE[p]),
+      h("span", {class: "why"}, first), h("span", {class: "tags"}, cap ? "packets captured" : null, h("span", {html: CHEV, style: "display:contents"}))));
+  if (open) li.append(incidentBody(b, i, cap, p));
+  return li;
+}
+// headline picks the reason that best represents an incident's cause, so an
+// ISP incident is summarised by its lost pings or connections, not by
+// whichever line sorted first.
+const PREFER = {isp: [/^Ping (?!to home router)/, /^TCP connect/, /^Open connection/], lan: [/^Ping to home router/], dns: [/^DNS/], resolver: [/^DNS/], destination: [/^Web page/, /^TCP connect/]};
+function headline(lines, p) {
+  const clean = lines.map(l => l.replace(/^\d\d:\d\d /, ""));
+  for (const re of PREFER[p] || []) { const hit = clean.find(l => re.test(l)); if (hit) return hit; }
+  return clean[0];
+}
+function incidentBody(b, i, cap, p) {
+  const evLines = i.reasons.split("\n"), keep = printing ? 60 : 10;
+  const evItem = r => { const m = r.match(/^(\d\d:\d\d) (.*)$/); return h("li", {}, h("time", {}, m ? m[1] : ""), h("span", {}, m ? m[2] : r)); };
+  const others = i.class.split("+").filter(c => c !== p && CAUSE_IN[c]).map(c => CAUSE_IN[c]);
+  const left = h("div", {},
+    h("h3", {}, "What the probes saw"),
+    h("ul", {class: "ev"}, ...evLines.slice(0, keep).map(evItem)),
+    evLines.length > keep ? h("details", {class: "inline"}, h("summary", {}, `${evLines.length - keep} more lines`), h("ul", {class: "ev"}, ...evLines.slice(keep).map(evItem))) : null,
+    others.length ? h("p", {class: "hint", style: "margin-top:8px"}, `Attributed to the ${CAUSE_IN[p]} because trouble there explains the rest. Also involved: ${others.join(", ")}.`) : null,
+    h("div", {class: "actions no-print live-only"}, h("button", {class: "btn", onclick: () => { custom = {from: i.start - 10 * 60000, to: Math.min(i.end + 10 * 60000, Date.now())}; load().then(() => $("lines").scrollIntoView({behavior: GLIDE})); }}, "Zoom the timeline to this incident")));
+  const right = h("div", {}, h("h3", {}, "What the packets show"));
+  if (cap) {
+    const ins = cap.analysis.insights || [], loud = ins.filter(x => x.level === "bad" || x.level === "watch"), quiet = ins.filter(x => x.level !== "bad" && x.level !== "watch");
+    const item = x => h("li", {}, glyph(x.level), h("b", {}, x.title), h("p", {}, x.detail));
+    if (loud.length) right.append(h("ul", {class: "insights"}, ...loud.map(item)));
+    if (quiet.length) right.append(printing || !loud.length ? h("ul", {class: "insights quiet"}, ...quiet.map(item))
+      : h("details", {class: "inline"}, h("summary", {}, quiet.length === 1 ? "1 more check came back clean" : `${quiet.length} more checks came back clean`), h("ul", {class: "insights quiet"}, ...quiet.map(item))));
+    right.append(h("p", {class: "hint", style: "margin-top:8px"}, `${num(cap.packets)} packets of pingocchio's own test traffic, ${hm(cap.start)} to ${hm(cap.end)}.`));
+    if (cap.has_file && !b.static) right.append(h("div", {class: "actions no-print"}, h("a", {class: "btn", href: `/captures/${cap.id}.pcap`}, "Download the capture (.pcap)")));
+  } else {
+    right.append(h("p", {class: "hint"}, b.info.capture_on === "1"
+      ? "No packets were saved for this incident. Captures start with incidents detected after packet capture was switched on, and need pingocchio to be running for a few minutes afterwards."
+      : (b.info.capture_status || "Packet capture was not running.")));
+  }
+  return h("div", {class: "inc-body"}, left, right);
+}
+function showIncident(id) {
+  incFilter = "all"; openIncs.add(id);
+  const idx = (cur.incidents || []).findIndex(i => i.id === id);
+  if (idx >= incLimit) incLimit = idx + 3;
+  renderIncidents(cur);
+  const el = $("inc-" + id); if (el) el.scrollIntoView({behavior: GLIDE, block: "center"});
+}
+
+/* ---------- details ---------- */
+function statusCell(level, text) { return h("td", {}, h("span", {class: "st"}, glyph(level), text)); }
+function loadTable(b) {
+  const t = b.loadtests || [];
+  if (!t.length) return h("p", {class: "hint"}, "No load test fell inside this period. One runs 5 minutes after start and then every 6 hours, or on demand with: pingocchio loadtest");
+  return h("div", {}, h("table", {},
+    h("tr", {}, h("th", {}, "When"), h("th", {}, "Grade"), h("th", {class: "n"}, "Down"), h("th", {class: "n"}, "Up"), h("th", {class: "n"}, "Idle"), h("th", {class: "n"}, "While downloading"), h("th", {class: "n"}, "While uploading"), h("th", {class: "n"}, "Loss")),
+    ...t.map(x => h("tr", {}, h("td", {}, when(x.start)), statusCell("DF".includes(x.grade) ? "bad" : "BC".includes(x.grade) ? "watch" : "good", x.grade + (x.err ? " " + x.err : "")),
+      h("td", {class: "n"}, Math.round(x.down_mbps) + " Mbps"), h("td", {class: "n"}, Math.round(x.up_mbps) + " Mbps"), h("td", {class: "n"}, fmtMs(x.idle_p50)),
+      h("td", {class: "n"}, fmtMs(x.down_p95)), h("td", {class: "n"}, fmtMs(x.up_p95)), h("td", {class: "n"}, x.loss_pct.toFixed(1) + "%")))),
+    h("p", {class: "hint", style: "margin-top:8px"}, "Ping while the line is saturated in each direction. The grade comes from how far latency rises over idle: A+ under 5 ms, A under 30, B under 60, C under 200, D under 400, F above."));
+}
+function numbersTable(rows) {
+  return h("table", {},
+    h("tr", {}, h("th", {}, "Check"), h("th", {}, "Target"), h("th", {class: "n"}, "Samples"), h("th", {class: "n"}, "Failed"), h("th", {class: "n"}, "Slow"), h("th", {class: "n"}, "Median"), h("th", {class: "n"}, "95th pct"), h("th", {class: "n"}, "99th pct"), h("th", {class: "n"}, "Worst"), h("th", {}, "Most common error")),
+    ...rows.map(r => h("tr", {}, h("td", {class: "k"}, KIND[r.kind] || r.kind), h("td", {class: "k"}, KIND[r.target] || r.target), h("td", {class: "n"}, num(r.n)),
+      h("td", {class: "n" + (r.fails ? " flag" : "")}, r.fails ? `${num(r.fails)} (${r.fail_pct.toFixed(2)}%)` : "0"), h("td", {class: "n" + (r.slow ? " flag" : ""), title: r.slow_ms ? `at or above ${r.slow_ms} ms` : ""}, num(r.slow)),
+      h("td", {class: "n"}, fmtMs(r.p50)), h("td", {class: "n"}, fmtMs(r.p95)), h("td", {class: "n"}, fmtMs(r.p99)), h("td", {class: "n"}, fmtMs(r.max)), h("td", {}, r.top_err || ""))));
+}
+function renderDetails(b) {
+  const set = (id, small, ...kids) => { const s = $(id); if (small != null) s.querySelector("small").textContent = small; s.querySelector(".sec-body").replaceChildren(...kids); };
+  set("sec-load", (b.loadtests || []).length ? `${b.loadtests.length} in this period` : "none in this period", loadTable(b));
+
+  const caps = b.captures || [];
+  const capKids = [h("p", {class: "hint", style: "margin-bottom:10px"}, [b.info.capture_status, b.info.capture_disk].filter(Boolean).join(" "))];
+  if (caps.length) capKids.push(h("table", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Why"), h("th", {class: "n"}, "Packets"), h("th", {}, "Headline"), h("th", {})),
+    ...caps.map(c => { const top = (c.analysis.insights || [])[0] || {level: "info", title: ""};
+      return h("tr", {}, h("td", {}, `${when(c.start)} to ${hm(c.end)}`), h("td", {}, c.incident ? h("a", {href: "#inc-" + c.incident, onclick: e => { e.preventDefault(); showIncident(c.incident); }}, "Incident") : c.reason === "incident" ? "Incident, since discounted" : "On request"),
+        h("td", {class: "n"}, num(c.packets)), statusCell(top.level, top.title),
+        h("td", {}, c.has_file && !b.static ? h("a", {href: `/captures/${c.id}.pcap`}, "pcap") : "")); })));
+  const manual = caps.filter(c => !c.incident);
+  const capTitle = c => (c.reason === "incident" ? "An incident later discounted (it coincided with pingocchio's own load test or a gap in monitoring)" : "Captured on request") + `, ${when(c.start)} to ${hm(c.end)}`;
+  for (const c of manual.slice(0, 3)) capKids.push(h("h3", {style: "font-size:14px;margin:18px 0 4px"}, capTitle(c)),
+    h("ul", {class: "insights", style: "padding:0;max-width:none"}, ...(c.analysis.insights || []).map(x => h("li", {}, glyph(x.level), h("b", {}, x.title), h("p", {}, x.detail)))));
+  set("sec-captures", caps.length ? `${caps.length} in this period` : (b.info.capture_on === "1" ? "on, none saved yet" : "off"), ...capKids);
+
+  set("sec-numbers", `${num((b.summary || []).reduce((s, r) => s + r.n, 0))} checks`, numbersTable(b.summary || []),
+    h("p", {class: "hint", style: "margin-top:8px"}, "Slow counts answers at or above the layer's threshold: ping 100 ms, DNS 300 ms, TCP 1 s, page total 3 s, open connection 1 s." + (b.approx ? " Percentiles for periods older than 7 days are approximated from per-minute summaries." : "")));
+
+  const ev = b.events || [], main = ev.filter(e => e.kind !== "traceroute"), traces = ev.filter(e => e.kind === "traceroute");
+  const evRow = e => h("tr", {}, h("td", {style: "white-space:nowrap"}, when(e.ts)), h("td", {}, e.kind), h("td", {}, e.detail.includes("\n") ? h("details", {class: "inline", open: printing}, h("summary", {}, e.detail.split("\n")[0]), h("pre", {}, e.detail)) : e.detail));
+  const info = [b.info.gateway && "Home router " + b.info.gateway, b.info.isp_hop_ip && "first ISP router " + b.info.isp_hop_ip, b.info.public_ip && "public address " + b.info.public_ip, b.info.router && "router model " + b.info.router].filter(Boolean).join(", ");
+  set("sec-events", `${main.length} events, ${traces.length} traceroutes`, info ? h("p", {class: "hint", style: "margin-bottom:10px"}, info + ".") : null,
+    main.length ? h("table", {}, ...main.slice(0, 300).map(evRow)) : h("p", {class: "hint"}, "No events in this period."),
+    traces.length ? h("details", {class: "inline", style: "margin-top:12px"}, h("summary", {}, `${traces.length} traceroutes`), h("table", {}, ...traces.slice(0, printing ? 6 : 200).map(evRow))) : null);
+
+  set("sec-method", null, h("ul", {}, ...(b.methodology || []).map(m => h("li", {}, m))));
+}
+
+/* #lane-dns opens a layer, #inc-12 opens an incident */
+function followHash() {
+  const m = location.hash.match(/^#(lane|inc)-(\w+)$/); if (!m || !cur) return;
+  if (m[1] === "lane") openLane(m[2]); else showIncident(+m[2]);
+}
+window.addEventListener("hashchange", followHash);
+
+/* ---------- export ---------- */
+function renderExport(b) {
+  $("ticket").value = b.ticket || "";
+  $("export-period").textContent = b.static ? "This file is a self-contained report. It opens offline in any browser."
+    : `Covers the period on screen: ${dayHm(b.from)} to ${dayHm(b.to)}. Change the period first if support needs different hours.`;
+  if (!b.static) { const q = `from=${b.from}&to=${b.to}&agg=${agg}`; $("dl-zip").href = "/export/evidence.zip?" + q; $("dl-html").href = "/export/report.html?" + q; }
+}
+$("export-open").onclick = () => $("export").showModal();
+$("copy").onclick = async () => { const ta = $("ticket"); try { await navigator.clipboard.writeText(ta.value); } catch (e) { ta.select(); document.execCommand("copy"); } toast("Ticket text copied"); };
+$("do-print").onclick = () => { $("export").close(); setTimeout(() => window.print(), 60); };
+document.querySelectorAll("dialog").forEach(d => { d.addEventListener("click", e => { if (e.target === d || e.target.hasAttribute("data-close")) d.close(); }); });
+
+/* print: open everything, then put it back */
+let before = null;
+window.addEventListener("beforeprint", () => {
+  if (!cur) return;
+  printing = true; before = {lanes: new Set(openLanes), secs: [...document.querySelectorAll("details.sec")].map(d => d.open)};
+  cur.lanes.forEach(l => { openLanes.add(l.id); const row = $("lane-" + l.id); row.classList.add("open"); $("detail-" + l.id).hidden = false; });
+  document.querySelectorAll("details.sec").forEach(d => d.open = true);
+  render(cur);
+});
+window.addEventListener("afterprint", () => {
+  printing = false;
+  if (before) { cur.lanes.forEach(l => { if (!before.lanes.has(l.id)) closeLane(l.id); }); document.querySelectorAll("details.sec").forEach((d, i) => d.open = before.secs[i]); }
+  render(cur);
+});
+
+/* ---------- controls ---------- */
+if (!STATIC) {
+  try { range = +localStorage.getItem("pg-range") || range; agg = localStorage.getItem("pg-agg") || agg; } catch (e) {}
+  if (!RANGES[range]) range = 86400000;
+  $("ranges").addEventListener("click", e => {
+    const x = e.target.closest("[data-r]"); if (!x) return;
+    range = +x.dataset.r; custom = null; incLimit = 8;
+    try { localStorage.setItem("pg-range", range); } catch (e) {}
+    syncControls(); load();
+  });
+  $("custom-open").onclick = () => { const [f, t] = bounds(); $("c-from").value = toLocal(f); $("c-to").value = toLocal(t); $("custom").showModal(); };
+  $("c-apply").onclick = () => {
+    const f = new Date($("c-from").value).getTime(), t = new Date($("c-to").value).getTime();
+    if (!(f < t)) { toast("The start has to be before the end"); return; }
+    custom = {from: f, to: Math.min(t, Date.now())}; $("custom").close(); load();
+  };
+  $("zoom-reset").onclick = () => { custom = null; load(); };
+  $("cap-now").onclick = async () => {
+    const btn = $("cap-now"), label = btn.textContent;
+    btn.disabled = true; btn.textContent = "Saving the last 5 minutes of packets";
+    try {
+      const r = await fetch("/api/capture", {method: "POST", headers: {"X-Pingocchio": "1"}});
+      if (!r.ok) throw new Error((await r.text()).trim());
+      const c = await r.json();
+      custom = null; await load();
+      $("sec-captures").open = true; $("sec-captures").scrollIntoView({behavior: GLIDE, block: "start"});
+      toast(`Saved ${num(c.packets)} packets. ${(c.analysis.insights[0] || {}).title || ""}`, 5000);
+    } catch (e) { toast(e.message, 6000); }
+    btn.disabled = false; btn.textContent = label;
+  };
+}
+let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => cur && render(cur), 150); });
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => cur && render(cur));
+document.fonts && document.fonts.ready.then(() => cur && renderLanes(cur));
+load();
+</script>
+</body>
+</html>

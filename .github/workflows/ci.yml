@@ -1,0 +1,26 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: No build output is committed
+        run: |
+          if git ls-files -z | xargs -0 file | grep -E 'Mach-O|ELF|PE32'; then
+            echo "A compiled binary is tracked in the repository." >&2
+            exit 1
+          fi
+      - run: go vet ./...
+      - run: go test ./...
+      - run: make all
