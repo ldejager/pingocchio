@@ -314,7 +314,20 @@ func findings(b *Bundle) []string {
 		}
 	}
 	if tcpN > 0 {
-		out = append(out, fmt.Sprintf("TCP: %d of %d connection attempts took 1s or longer (a SYN packet was lost and retransmitted) and %d failed outright. Ping does not show this loss.", tcpSlow, tcpN, tcpFail))
+		line := fmt.Sprintf("TCP: %d of %d connection attempts took 1s or longer (a SYN packet was lost and retransmitted) and %d failed outright.", tcpSlow, tcpN, tcpFail)
+		if lf := b.lostFirst; lf != nil && lf.n > 0 {
+			// Loss the home network explains is kept apart from loss it does not.
+			if home := lf.atStall + lf.onBeat; home > 0 {
+				line += fmt.Sprintf(" %d of the %d were sent while the link to the home router was stalled, which is loss inside the home.", home, lf.n)
+			}
+			if lf.ownLoad > 0 {
+				line += fmt.Sprintf(" %d fell inside pingocchio's own load tests.", lf.ownLoad)
+			}
+			line += fmt.Sprintf(" %d had no local cause in sight.", lf.alone())
+		} else if tcpSlow > 0 {
+			line += " Ping does not show this loss."
+		}
+		out = append(out, line)
 	}
 	var hN, hF int
 	stages := map[string]int{}
@@ -359,15 +372,17 @@ func findings(b *Bundle) []string {
 		problems := map[string]int{}
 		var order []string
 		for _, c := range b.Captures {
+			seen := map[string]bool{}
 			for _, in := range c.Analysis.Insights {
 				if in.Level != "bad" {
 					continue
 				}
-				// Group by the kind of finding, ignoring the counts in the title.
-				key := strings.TrimLeft(in.Title, "0123456789 ")
-				if i := strings.Index(key, " with "); i > 0 && strings.HasPrefix(key, "DNS trouble") {
-					key = "DNS trouble"
+				// Group by the kind of finding, counting each capture once.
+				key := insightKind(in.Title)
+				if seen[key] {
+					continue
 				}
+				seen[key] = true
 				if problems[key] == 0 {
 					order = append(order, key)
 				}
@@ -380,7 +395,7 @@ func findings(b *Bundle) []string {
 		} else {
 			var parts []string
 			for _, k := range order {
-				parts = append(parts, fmt.Sprintf("%s (in %d)", k, problems[k]))
+				parts = append(parts, fmt.Sprintf("%s (in %s)", k, plural(problems[k], "capture")))
 			}
 			line += " Seen in the packets: " + strings.Join(parts, "; ") + "."
 		}
@@ -420,7 +435,7 @@ func findings(b *Bundle) []string {
 }
 
 func classLabel(c string) string {
-	labels := map[string]string{"lan": "local network/Wi-Fi", "isp": "ISP network", "dns": "DNS", "dns-router": "router DNS forwarding", "resolver": "one DNS resolver", "destination": "single destination", "one-off": "one-off (a single lost or slow probe)"}
+	labels := map[string]string{"lan": "local network/Wi-Fi", "isp": "ISP network", "dns": "DNS", "dns-router": "router DNS forwarding", "resolver": "individual DNS resolvers", "destination": "single destination", "one-off": "one-off (a single lost packet or unanswered probe)"}
 	var parts []string
 	for _, p := range strings.Split(c, "+") {
 		if l, ok := labels[p]; ok {

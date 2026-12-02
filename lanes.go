@@ -24,25 +24,29 @@ type Lane struct {
 
 // laneDefs give each layer's per-minute status rule. "Failing" matches the
 // thresholds that open an incident; "slow" is the milder tier below it. One
-// lost ping in a minute is ordinary on Wi-Fi and marks nothing.
+// lost ping in a minute is ordinary on Wi-Fi and marks nothing. Where one slow
+// answer is not enough to open an incident, several counts the probes of the
+// layer that ran slow or failed in the minute, and two of them make it failing.
 var laneDefs = []struct {
-	id, where, level, val string
-	floor                 float64
-	charts                []string
+	id, where, level, several, val string
+	floor                          float64
+	charts                         []string
 }{
 	{"lan", "kind='icmp' AND target='gateway'",
-		"CASE WHEN fails*10>=n OR p95>=60 THEN 2 WHEN fails>=2 OR p95>=40 THEN 1 ELSE 0 END", "p95", 20, []string{"gateway"}},
+		"CASE WHEN fails*10>=n OR p95>=60 THEN 2 WHEN fails>=2 OR p95>=40 THEN 1 ELSE 0 END", "0", "p95", 20, []string{"gateway"}},
 	{"isp", "kind='icmp' AND target<>'gateway'",
-		"CASE WHEN fails*20>=n OR p95>=150 THEN 2 WHEN fails>=2 OR p95>=80 THEN 1 ELSE 0 END", "p95", 60, []string{"icmp"}},
+		"CASE WHEN fails*20>=n OR p95>=150 THEN 2 WHEN fails>=2 OR p95>=80 THEN 1 ELSE 0 END", "0", "p95", 60, []string{"icmp"}},
 	{"dns", "kind='dns'",
-		"CASE WHEN fails>0 OR p95>=300 THEN 2 WHEN slow>0 THEN 1 ELSE 0 END", "p95", 150, []string{"dns", "dns_tcp"}},
+		"CASE WHEN fails>0 THEN 2 WHEN slow>0 THEN 1 ELSE 0 END", "SUM(fails+slow)", "p95", 150, []string{"dns", "dns_tcp"}},
 	{"tcp", "kind='tcp'",
-		"CASE WHEN fails>0 OR slow>0 OR p95>=1000 THEN 2 WHEN max>=400 THEN 1 ELSE 0 END", "p95", 100, []string{"tcp"}},
+		"CASE WHEN fails>0 OR slow>0 OR p95>=1000 THEN 2 WHEN max>=400 THEN 1 ELSE 0 END", "0", "p95", 100, []string{"tcp"}},
 	{"web", "kind IN ('http_total','http_ttfb')",
-		"CASE WHEN fails>0 OR (kind='http_total' AND p95>=3000) OR (kind='http_ttfb' AND p95>=1500) THEN 2 WHEN kind='http_total' AND max>=2000 THEN 1 ELSE 0 END",
+		"CASE WHEN fails>0 THEN 2 WHEN slow>0 OR (kind='http_total' AND max>=2000) THEN 1 ELSE 0 END",
+		// One slow page shows up in both its timings, so count each timing apart.
+		"MAX(SUM(CASE WHEN kind='http_total' THEN fails+slow ELSE 0 END), SUM(CASE WHEN kind='http_ttfb' THEN slow ELSE 0 END))",
 		"CASE WHEN kind='http_total' THEN p95 END", 1000, []string{"phases", "http"}},
 	{"open", "kind='heartbeat'",
-		"CASE WHEN fails>0 OR p95>=1000 THEN 2 WHEN max>=500 THEN 1 ELSE 0 END", "p95", 200, []string{"heartbeat"}},
+		"CASE WHEN fails>0 THEN 2 WHEN slow>0 OR max>=500 THEN 1 ELSE 0 END", "SUM(fails+slow)", "p95", 200, []string{"heartbeat"}},
 }
 
 // lanes builds the per-interval traces. Minutes inside our own load tests or
@@ -80,18 +84,21 @@ func (s *Store) lanes(b *Bundle) error {
 		for i := range ln.Levels {
 			ln.Levels[i] = -1
 		}
-		rows, err := s.db.Query(fmt.Sprintf("SELECT minute, MAX(%s), MAX(%s), SUM(fails) FROM rollup_1m WHERE %s AND minute>=? AND minute<? GROUP BY minute", d.level, d.val, d.where), start, b.To)
+		rows, err := s.db.Query(fmt.Sprintf("SELECT minute, MAX(%s), %s, MAX(%s), SUM(fails) FROM rollup_1m WHERE %s AND minute>=? AND minute<? GROUP BY minute", d.level, d.several, d.val, d.where), start, b.To)
 		if err != nil {
 			return err
 		}
 		var total, slowMin, badMin int
 		for rows.Next() {
 			var minute int64
-			var level, fails int
+			var level, several, fails int
 			var val *float64
-			if err := rows.Scan(&minute, &level, &val, &fails); err != nil {
+			if err := rows.Scan(&minute, &level, &several, &val, &fails); err != nil {
 				rows.Close()
 				return err
+			}
+			if level == 1 && several >= 2 {
+				level = 2
 			}
 			i := int((minute - start) / bucket)
 			if i < 0 || i >= n {
@@ -216,7 +223,7 @@ func verdict(b *Bundle) Verdict {
 	by := map[string]*agg{}
 	var degraded int64
 	for _, i := range b.Incidents {
-		c := primaryClass(i.Class)
+		c := i.primary()
 		if c != "one-off" { // a single lost packet is not a degraded minute
 			degraded += i.End - i.Start
 		}
@@ -246,14 +253,14 @@ func verdict(b *Bundle) Verdict {
 		"isp":         "The line beyond your router degraded %s",
 		"lan":         "Your home network faltered %s",
 		"dns":         "DNS lookups stalled %s",
-		"resolver":    "A single DNS resolver misbehaved %s",
+		"resolver":    "Individual DNS resolvers misbehaved %s",
 		"destination": "A single destination was slow %s",
 	}
-	also := map[string]string{"isp": "the ISP path", "lan": "the home network", "dns": "DNS as a whole", "resolver": "single DNS resolvers", "destination": "single destinations"}
+	also := map[string]string{"isp": "the ISP path", "lan": "the home network", "dns": "DNS as a whole", "resolver": "individual DNS resolvers", "destination": "single destinations"}
 	if list[0].key == "one-off" {
 		last := b.Incidents[0]
 		return Verdict{"watch", plural(list[0].n, "one-off failure") + ", nothing sustained",
-			fmt.Sprintf("Each was a single lost or slow probe in a minute when everything else came through clean. That costs a second or so when it happens, and is too little to pin on a resolver, a site or the line. %s of monitoring. Most recent: %s.",
+			fmt.Sprintf("Each was a single probe that lost a packet or got no answer, in a minute when everything else came through clean. That costs a second or so when it happens, and is too little to pin on a resolver, a site or the line. %s of monitoring. Most recent: %s.",
 				fmtDur(monitored), time.UnixMilli(last.Start).Format("Mon 15:04"))}
 	}
 	v := Verdict{Level: "bad", Title: fmt.Sprintf(headline[list[0].key], times(list[0].n))}
@@ -263,7 +270,7 @@ func verdict(b *Bundle) Verdict {
 	}
 	v.Sub = fmt.Sprintf("%s degraded in %s of monitoring.", fmtDur(degraded), fmtDur(monitored))
 	if list[0].key == "resolver" {
-		v.Sub = fmt.Sprintf("Each time, the other resolvers and every network check came through clean, so this is that resolver's doing and not your line's. %s affected in %s of monitoring.", fmtDur(degraded), fmtDur(monitored))
+		v.Sub = fmt.Sprintf("Each time, at least as many other resolvers and every network check came through clean, so this is those resolvers' doing and not your line's. %s affected in %s of monitoring.", fmtDur(degraded), fmtDur(monitored))
 	}
 	var rest []string
 	oneOffs := 0
@@ -278,7 +285,7 @@ func verdict(b *Bundle) Verdict {
 		v.Sub += " Also affected: " + strings.Join(rest, ", ") + "."
 	}
 	if oneOffs > 0 {
-		v.Sub += fmt.Sprintf(" Plus %s: a single lost or slow probe each.", plural(oneOffs, "one-off failure"))
+		v.Sub += fmt.Sprintf(" Plus %s: a single lost packet or unanswered probe each.", plural(oneOffs, "one-off failure"))
 	}
 	last := b.Incidents[0]
 	v.Sub += " Most recent: " + time.UnixMilli(last.Start).Format("Mon 15:04") + "."
@@ -287,7 +294,9 @@ func verdict(b *Bundle) Verdict {
 
 // primaryClass attributes an incident to one cause. Trouble on the home
 // network explains trouble everywhere beyond it, and a degraded ISP path
-// explains slow DNS and slow sites, so the nearest cause wins.
+// explains slow DNS and slow sites, so the nearest cause wins. The router's
+// own DNS forwarder in trouble while resolvers asked directly were fine is
+// one resolver misbehaving, not DNS as a whole.
 func primaryClass(class string) string {
 	has := func(c string) bool {
 		for _, p := range strings.Split(class, "+") {
@@ -302,9 +311,9 @@ func primaryClass(class string) string {
 		return "lan"
 	case has("isp"):
 		return "isp"
-	case has("dns"), has("dns-router"):
+	case has("dns"):
 		return "dns"
-	case has("resolver"):
+	case has("resolver"), has("dns-router"):
 		return "resolver"
 	case has("destination"):
 		return "destination"
@@ -312,6 +321,30 @@ func primaryClass(class string) string {
 		return "one-off"
 	}
 	return "destination"
+}
+
+// primaryOf is primaryClass with the incident's count of minutes by cause to
+// go on. An incident the home network leads only because stalls on the router
+// link caught some of its probes is the home network's when those minutes are
+// at least as many as the minutes of every other cause together. Below that
+// the stalls were passing through someone else's incident. Minutes in which
+// the router itself was degraded keep the rule that the nearest cause wins.
+func primaryOf(class, mins string) string {
+	p := primaryClass(class)
+	t := parseTally(mins)
+	if p != "lan" || len(t) == 0 || t["lan"] > 0 {
+		return p
+	}
+	var rest []string
+	for _, c := range strings.Split(class, "+") {
+		if c != "lan" {
+			rest = append(rest, c)
+		}
+	}
+	if t["stall"] >= t["isp"]+t["dns"]+t["dns-router"]+t["resolver"]+t["destination"] || len(rest) == 0 {
+		return "lan"
+	}
+	return primaryClass(strings.Join(rest, "+"))
 }
 
 func commas(n int) string {
@@ -396,7 +429,45 @@ func notes(b *Bundle, out []Note, explained map[string]bool) []Note {
 			tcpSlow += r.Slow
 		}
 	}
-	if tcpSlow >= 5 {
+	if lf := b.lostFirst; lf != nil {
+		// Where the raw samples are at hand, each of these connections is
+		// checked against the stalls on the link to the router. A SYN lost in
+		// one of those was lost inside the home.
+		home, alone := lf.atStall+lf.onBeat, lf.alone()
+		if home+alone >= 5 {
+			level := "watch"
+			if alone >= 20 {
+				level = "bad"
+			}
+			title := fmt.Sprintf("%s new connections lost their first packet", commas(lf.n))
+			switch {
+			case home == lf.n:
+				title += ", all in a stall on your own network"
+			case home*2 >= lf.n:
+				title += fmt.Sprintf(", %s of them in a stall on your own network", commas(home))
+			}
+			d := fmt.Sprintf("Each took a second or more to open, out of %s attempts.", commas(tcpN))
+			if lf.atStall > 0 {
+				d += fmt.Sprintf(" %s sent in the instant the link to your router stalled, so that packet was lost inside the home and not on the line.", plural(lf.atStall, "was", "were"))
+			}
+			if lf.onBeat > 0 {
+				d += fmt.Sprintf(" %s more left exactly on the beat those stalls keep, every %s, at moments no ping to the router was in flight to show it.", commas(lf.onBeat), fmtPeriod(lf.period))
+			}
+			if lf.ownLoad > 0 {
+				d += fmt.Sprintf(" %s fell inside pingocchio's own load tests.", commas(lf.ownLoad))
+			}
+			switch {
+			case alone > 0 && home > 0:
+				d += fmt.Sprintf(" %s had no such cause in sight. Those are the ones that count against the path beyond the router.", commas(alone))
+			case alone > 0:
+				d += fmt.Sprintf(" None coincided with trouble on the link to your own router. That is the stall you feel when a page hangs before loading, and ping barely registers it: %.2f%% loss beyond the router over the same period.", wanLoss)
+			}
+			if home > 0 && lf.period > 0 {
+				d += " The probes leave on a five-second grid, so a stall that keeps time catches a whole round of them when the two line up, and none for hours in between."
+			}
+			out = append(out, Note{level, title, d, "tcp"})
+		}
+	} else if tcpSlow >= 5 {
 		level := "watch"
 		if tcpSlow >= 20 {
 			level = "bad"
@@ -418,16 +489,7 @@ func notes(b *Bundle, out []Note, explained map[string]bool) []Note {
 			if in.Level != "bad" {
 				continue
 			}
-			key := strings.TrimLeft(in.Title, "0123456789 ")
-			switch {
-			case strings.HasPrefix(key, "DNS trouble"):
-				key = "DNS trouble"
-			case strings.HasPrefix(key, "of "): // "3 of 40 new connections lost their first packet"
-				key = strings.TrimLeft(strings.TrimPrefix(key, "of "), "0123456789 ")
-			case strings.HasPrefix(key, "moments when "), strings.HasPrefix(key, "moment when "):
-				key = strings.TrimPrefix(strings.TrimPrefix(key, "moments when "), "moment when ")
-			}
-			if !seen[key] {
+			if key := insightKind(in.Title); !seen[key] {
 				seen[key] = true
 				if counts[key] == 0 {
 					order = append(order, key)
@@ -443,10 +505,16 @@ func notes(b *Bundle, out []Note, explained map[string]bool) []Note {
 		for _, k := range order {
 			most = max(most, counts[k])
 		}
-		k := ""
+		k, prio := "", 0
 		for _, c := range order {
-			if counts[c]*2 >= most && (k == "" || insightPrio(c) < insightPrio(k)) {
-				k = c
+			p := len(insightKinds)
+			for i, kind := range insightKinds {
+				if kind.name == c {
+					p = i
+				}
+			}
+			if counts[c]*2 >= most && (k == "" || p < prio) {
+				k, prio = c, p
 			}
 		}
 		out = append(out, Note{"bad", "In the packets: " + k,

@@ -55,7 +55,9 @@ func OpenStore(path string) (*Store, error) {
 		return nil, fmt.Errorf("schema: %w", err)
 	}
 	db.Exec("DELETE FROM loadtests WHERE err='running'") // a test interrupted by a restart
-	db.Exec("ALTER TABLE captures ADD COLUMN opts TEXT") // databases created before captures were re-analysable; fails harmlessly once present
+	// Columns added since the first release. Each statement fails harmlessly once the column is there.
+	db.Exec("ALTER TABLE captures ADD COLUMN opts TEXT")  // what a capture was analysed with, so it can be analysed again
+	db.Exec("ALTER TABLE incidents ADD COLUMN mins TEXT") // an incident's minutes counted by cause
 	return &Store{db: db, ch: make(chan Sample, 10000)}, nil
 }
 

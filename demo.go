@@ -286,7 +286,7 @@ func generateDemo(st *Store, now time.Time) error {
 	}
 	done := map[string]int{}
 	for _, inc := range st.incidents(0, math.MaxInt64) {
-		kind := primaryClass(inc.Class)
+		kind := inc.primary()
 		if kind == "resolver" {
 			kind = "dns" // one slow resolver: the packets show late answers from it alone
 		}

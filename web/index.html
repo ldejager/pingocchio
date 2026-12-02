@@ -352,8 +352,8 @@ const GLYPH = {
 const glyph = level => h("span", {html: GLYPH[level] || GLYPH.info, style: "display:contents"});
 const CHEV = '<svg class="chev" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const STATUS = {good: "Fine", watch: "Watch", bad: "Problem", na: "No data"};
-const CAUSE = {lan: "Home network", isp: "ISP path", dns: "DNS", "dns-router": "Router DNS", resolver: "One resolver", "one-off": "One-off", destination: "One destination"};
-const CAUSE_IN = {lan: "home network", isp: "ISP path", dns: "DNS", "dns-router": "router DNS", resolver: "one DNS resolver", "one-off": "a one-off", destination: "one destination"};
+const CAUSE = {lan: "Home network", isp: "ISP path", dns: "DNS", "dns-router": "Router DNS", resolver: "Single resolvers", "one-off": "One-off", destination: "One destination"};
+const CAUSE_IN = {lan: "home network", isp: "ISP path", dns: "DNS", "dns-router": "router DNS", resolver: "single DNS resolvers", "one-off": "a one-off", destination: "one destination"};
 const KIND = {gateway: "Home router", "isp-hop": "First ISP router", icmp: "Ping", fast: "Ping, ten a second",dns: "DNS lookup", dns_tcp: "DNS over TCP", tcp: "TCP connect", http_dns: "Page: DNS", http_tcp: "Page: connect", http_tls: "Page: TLS", http_ttfb: "Page: first byte", http_total: "Page: total", heartbeat: "Open connection", wan_rx_mbps: "Download", wan_tx_mbps: "Upload"};
 const LANE_KINDS = {lan: r => (r.kind === "icmp" || r.kind === "fast") && r.target === "gateway",isp: r => r.kind === "icmp" && r.target !== "gateway", dns: r => r.kind === "dns" || r.kind === "dns_tcp",
   tcp: r => r.kind === "tcp", web: r => r.kind.startsWith("http_"), open: r => r.kind === "heartbeat"};
@@ -368,7 +368,8 @@ const when = ms => sameDay(ms, Date.now()) ? hm(ms) : DAYS[new Date(ms).getDay()
 const fmtMs = v => v == null ? "" : v >= 10000 ? Math.round(v / 1000) + " s" : v >= 1000 ? (v / 1000).toFixed(1) + " s" : v >= 10 ? Math.round(v) + " ms" : v.toFixed(1) + " ms";
 const num = n => Number(n).toLocaleString("en-US");
 const mins = ms => { const m = Math.round(ms / 60000); return m >= 120 ? (m / 60).toFixed(1) + " h" : m + " min"; };
-const primary = cls => { const p = cls.split("+"); return p.includes("lan") ? "lan" : p.includes("isp") ? "isp" : (p.includes("dns") || p.includes("dns-router")) ? "dns" : p.includes("resolver") ? "resolver" : p.includes("destination") ? "destination" : p.includes("one-off") ? "one-off" : "destination"; };
+const primary = cls => { const p = cls.split("+"); return p.includes("lan") ? "lan" : p.includes("isp") ? "isp" : p.includes("dns") ? "dns" : (p.includes("resolver") || p.includes("dns-router")) ? "resolver" : p.includes("destination") ? "destination" : p.includes("one-off") ? "one-off" : "destination"; };
+const cause = i => i.primary || primary(i.class);
 const toLocal = ms => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
 function toast(msg, ms = 2600) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), ms); }
 const bounds = () => { const to = custom ? custom.to : Date.now(); return [custom ? custom.from : to - range, to]; };
@@ -485,8 +486,8 @@ function renderLanes(b) {
   $("strip-inc").replaceChildren(h("div", {class: "base"}), ...incs.map(i => {
     const x0 = Math.max(0, xOf(b, i.start)), x1 = Math.min(1, xOf(b, i.end));
     if (x1 <= 0 || x0 >= 1) return null;
-    return h("button", {class: "inc-bar" + (primary(i.class) === "one-off" ? " minor" : ""), style: `left:${(x0 * 100).toFixed(3)}%;width:${((x1 - x0) * 100).toFixed(3)}%`,
-      title: `${when(i.start)}, ${mins(i.end - i.start)}, ${CAUSE[primary(i.class)]}`, "aria-label": `Incident at ${when(i.start)}, ${CAUSE[primary(i.class)]}`, onclick: () => showIncident(i.id)});
+    return h("button", {class: "inc-bar" + (cause(i) === "one-off" ? " minor" : ""), style: `left:${(x0 * 100).toFixed(3)}%;width:${((x1 - x0) * 100).toFixed(3)}%`,
+      title: `${when(i.start)}, ${mins(i.end - i.start)}, ${CAUSE[cause(i)]}`, "aria-label": `Incident at ${when(i.start)}, ${CAUSE[cause(i)]}`, onclick: () => showIncident(i.id)});
   }));
   const deg = incs.reduce((s, i) => s + i.end - i.start, 0);
   $("val-inc").replaceChildren(h("b", {}, String(incs.length)), h("span", {}, incs.length ? mins(deg) + " degraded" : "none"));
@@ -607,7 +608,7 @@ function showTip(i, e) {
   });
   const here = (b.incidents || []).filter(x => x.start < t + b.lane_bucket && x.end > t);
   tip.replaceChildren(h("h4", {}, `${when(t)} to ${hm(t + b.lane_bucket)}`), ...rows,
-    here.length ? h("p", {}, here.length === 1 ? `Incident: ${CAUSE[primary(here[0].class)]}` : `${here.length} incidents`) : null);
+    here.length ? h("p", {}, here.length === 1 ? `Incident: ${CAUSE[cause(here[0])]}` : `${here.length} incidents`) : null);
   tip.style.display = "block";
   const tw = tip.offsetWidth, th = tip.offsetHeight;
   tip.style.left = Math.max(8, Math.min(window.innerWidth - tw - 8, e.clientX + 16)) + "px";
@@ -691,20 +692,20 @@ function renderIncidents(b) {
   const all = b.incidents || [];
   $("inc-title").textContent = all.length ? `Incidents (${all.length})` : "Incidents";
   const counts = {};
-  all.forEach(i => { const p = primary(i.class); counts[p] = (counts[p] || 0) + 1; });
+  all.forEach(i => { const p = cause(i); counts[p] = (counts[p] || 0) + 1; });
   const chips = all.length > 1 && Object.keys(counts).length > 1 ? [["all", "All"], ...["isp", "lan", "dns", "resolver", "destination", "one-off"].filter(k => counts[k]).map(k => [k, `${CAUSE[k]} ${counts[k]}`])] : [];
   if (!chips.some(c => c[0] === incFilter)) incFilter = "all";
   $("inc-chips").replaceChildren(...chips.map(([k, label]) => h("button", {class: "chip", "aria-pressed": String(incFilter === k), onclick: () => { incFilter = k; incLimit = 8; renderIncidents(cur); }}, label)));
   const list = $("inc-list");
   if (!all.length) { list.replaceChildren(h("li", {class: "empty", style: "list-style:none"}, "Nothing crossed the incident thresholds in this period. The rows above still show every slow moment.")); return; }
-  const shown = all.filter(i => incFilter === "all" || primary(i.class) === incFilter);
+  const shown = all.filter(i => incFilter === "all" || cause(i) === incFilter);
   const lim = printing ? 40 : incLimit;
   const items = shown.slice(0, lim).map(i => incidentItem(b, i));
   if (shown.length > lim) items.push(h("li", {style: "list-style:none"}, h("button", {class: "more-link no-print", onclick: () => { incLimit += 25; renderIncidents(cur); }}, `Show ${Math.min(25, shown.length - lim)} more of ${shown.length}`)));
   list.replaceChildren(...items);
 }
 function incidentItem(b, i) {
-  const p = primary(i.class), lines = i.reasons.split("\n"), cap = capFor(b, i.id), open = openIncs.has(i.id) || printing;
+  const p = cause(i), lines = i.reasons.split("\n"), cap = capFor(b, i.id), open = openIncs.has(i.id) || printing;
   const first = headline(lines, p);
   const li = h("li", {id: "inc-" + i.id, class: open ? "open" : ""},
     h("button", {class: "inc-row", "aria-expanded": String(open), onclick: () => { openIncs.has(i.id) ? openIncs.delete(i.id) : openIncs.add(i.id); renderIncidents(cur); }},

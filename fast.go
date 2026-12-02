@@ -450,10 +450,10 @@ func stallNote(st *StallStats) (Note, bool) {
 	found := " A ping ten times a second times them all. Once a second lands in only a few, which is why ordinary ping tests call this link clean."
 	if st.Period > 0 {
 		return Note{level, "The link to your router stalls every " + fmtPeriod(st.Period),
-			fmt.Sprintf("%s stalls, %s of them on that beat to within a fifth of a second. %s%s A stall on a timer is a scheduled radio activity, usually a background Wi-Fi scan by the access point or by this computer. A cable to the router removes it.",
+			fmt.Sprintf("%s stalls, %s of them on that beat to within a fifth of a second. %s%s A stall on a timer comes from a device, not from interference and not from the line: the router, a mesh unit on the way to it, or this computer's Wi-Fi radio. Whether it survives a cable straight to the main router tells which.",
 				commas(st.N), commas(st.OnBeat), size, found), "lan"}, true
 	}
 	return Note{level, fmt.Sprintf("The link to your router stalled %s", times(st.N)),
-		fmt.Sprintf("That is %s, with no fixed beat. %s%s On Wi-Fi the usual causes are interference, a weak signal or a busy channel. A cable to the router removes them.",
+		fmt.Sprintf("That is %s, with no fixed beat. %s%s On Wi-Fi the usual causes are interference, a weak signal or a busy channel, and a cable to the router rules those out.",
 			st.rate(), size, found), "lan"}, true
 }

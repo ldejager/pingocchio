@@ -8,8 +8,8 @@ import (
 )
 
 // A failing line does not keep time. Trouble that recurs on an exact period
-// comes from a machine on a timer: a server's maintenance job, a radio's
-// background scan. Finding the beat is often the whole diagnosis.
+// comes from a machine on a timer: a server's maintenance job, a router's
+// housekeeping. Finding the beat is often the whole diagnosis.
 
 // regular looks for a beat in event times. It returns the commonest gap
 // between consecutive events and how many of the gaps are whole multiples of
@@ -123,13 +123,17 @@ func (s *Store) rhythmNotes(b *Bundle) (notes []Note, resolvers map[string]bool)
 	if b.Approx || b.To-b.From > 7*24*3600_000 {
 		return nil, resolvers
 	}
-	// Unanswered lookups, per resolver.
+	// Unanswered lookups, per resolver. A lookup lost in a stall on the link to
+	// the home router says nothing about the resolver it was meant for.
 	lost := map[string][]int64{}
 	if rows, err := s.db.Query("SELECT ts,target FROM samples WHERE kind='dns' AND ok=0 AND ts>=? AND ts<? ORDER BY ts", b.From, b.To); err == nil {
 		for rows.Next() {
 			var ts int64
 			var target string
 			rows.Scan(&ts, &target)
+			if heldIn(b.holds, "dns", badProbe{at: ts, ms: 3000, failed: true}) {
+				continue
+			}
 			srv := strings.SplitN(target, "/", 2)[0]
 			lost[srv] = append(lost[srv], ts)
 		}
@@ -153,8 +157,8 @@ func (s *Store) rhythmNotes(b *Bundle) (notes []Note, resolvers map[string]bool)
 			expected += 2 * ((bu[1]-bu[0])/5000 + 1) // two lookups every five seconds
 		}
 		period, onBeat, gaps := regular(starts)
-		if !isRegular(onBeat, gaps) {
-			continue
+		if !isRegular(onBeat, gaps) || 5*n < expected {
+			continue // no beat, or bursts so thin the resolver hardly stopped answering
 		}
 		resolvers[srv] = true
 		name := resolverStat{name: srv}.label()
@@ -200,7 +204,7 @@ func (s *Store) rhythmNotes(b *Bundle) (notes []Note, resolvers map[string]bool)
 		}
 		notes = append(notes, Note{"watch",
 			"Your home network hiccups every " + fmtPeriod(period),
-			fmt.Sprintf("%d of the %d gaps between hiccups on the link to your own router are a whole number of beats.%s Interference and weak signal do not keep time. A regular beat is a scheduled radio activity: a background Wi-Fi scan by the access point or by this computer. A cable to the router would take it out of the picture.",
+			fmt.Sprintf("%d of the %d gaps between hiccups on the link to your own router are a whole number of beats.%s Interference and weak signal do not keep time. A regular beat comes from a device on a timer: the router, a mesh unit on the way to it, or this computer's Wi-Fi radio. Whether it survives a cable straight to the main router tells which.",
 				onBeat, gaps, size), "lan"})
 	}
 	return notes, resolvers

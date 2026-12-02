@@ -90,6 +90,11 @@ type tcpFlow struct {
 
 func (f *tcpFlow) out(k *pkt) {
 	if k.flags&tcpSYN != 0 && k.flags&tcpACK == 0 {
+		if !f.synAck.IsZero() {
+			// A repeat that left as the answer was arriving. Nothing was lost.
+			f.eagerSyn = true
+			return
+		}
 		f.syns = append(f.syns, k.ts)
 		if k.hasTS {
 			f.synTS = append(f.synTS, k.tsval)
@@ -140,11 +145,17 @@ func (f *tcpFlow) in(k *pkt) {
 			// Some systems repeat a SYN after a few tens of milliseconds when
 			// the server is a little slow. The reply echoes the timestamp of
 			// the SYN it answers, which tells an eager repeat from a loss.
+			// A repeat sent within half a second that still got the connection
+			// open inside a second cost nothing, whichever SYN was answered. An
+			// answer to the first SYN that takes a second to arrive is the
+			// server repeating a reply that was lost on the way back.
 			if len(f.syns) > 1 {
+				took := k.ts.Sub(f.syns[0])
+				early := f.syns[1].Sub(f.syns[0]) < 500*time.Millisecond && took < 900*time.Millisecond
 				if k.hasTS && len(f.synTS) == len(f.syns) {
-					f.eagerSyn = k.tsecr == f.synTS[0]
+					f.eagerSyn = early || (k.tsecr == f.synTS[0] && took < 900*time.Millisecond)
 				} else {
-					f.eagerSyn = k.ts.Sub(f.syns[0]) < 500*time.Millisecond
+					f.eagerSyn = took < 500*time.Millisecond
 				}
 			}
 		}
@@ -256,10 +267,13 @@ type badEvent struct {
 type analyzer struct {
 	o      analyzeOpts
 	local  [4]byte
+	locals map[[4]byte]bool // every address this computer sent probes from
 	gw     [4]byte
 	hasGW  bool
+	fast   bool // the capture holds the ten-a-second ping to the router
 	events []badEvent
 	gwSlow []time.Time // moments when the home router's own reply was late
+	gwOK   []time.Time // router pings answered on time, in the order sent
 	end    time.Time
 }
 
@@ -396,6 +410,19 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 		x.hasGW = true
 	}
 	a.Start, a.End, a.Local = dec[0].ts.UnixMilli(), x.end.UnixMilli(), ipStr(x.local)
+	// A computer that moves from Wi-Fi to a cable mid-capture sends from two
+	// addresses. Whatever opens a connection or asks a question from the
+	// probes' own ports is this computer, not a stranger on the network.
+	x.locals = map[[4]byte]bool{x.local: true}
+	for i := range dec {
+		k := &dec[i]
+		if !k.l4 || k.sport < probeTCPBase || k.sport > probePortEnd {
+			continue
+		}
+		if (k.proto == 6 && k.flags&tcpSYN != 0 && k.flags&tcpACK == 0) || (k.proto == 17 && k.dns && !k.dnsResp) {
+			x.locals[k.src] = true
+		}
+	}
 
 	type flowKey struct {
 		rip          [4]byte
@@ -421,7 +448,7 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 
 	for i := range dec {
 		k := &dec[i]
-		out := k.src == x.local
+		out := x.locals[k.src]
 		if k.frag {
 			frags++
 		}
@@ -533,11 +560,11 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 	if fastRate >= 4 && (!x.hasGW || fastDst == x.gw) {
 		// Only the home router is pinged this often, so a capture read
 		// without being told the router's address can still tell which it is.
-		x.gw, x.hasGW = fastDst, true
+		x.gw, x.hasGW, x.fast = fastDst, true, true
 		var last time.Time
 		for i := range dec {
 			k := &dec[i]
-			if k.src == x.local {
+			if x.locals[k.src] {
 				continue
 			}
 			if gap := k.ts.Sub(last); !last.IsZero() && gap >= 150*time.Millisecond && gap < 30*time.Second && !x.ours(last) && !x.ours(k.ts) {
@@ -564,7 +591,7 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 		}
 		return false
 	}
-	var heldLostGW, heldLostWAN, heldLate, heldDNS int
+	var heldLostGW, heldLostWAN, heldLate, heldDNS, heldSyn int
 
 	// ---- ping ----
 	type pingStat struct {
@@ -655,6 +682,9 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 		}
 		gwLim := max(3*med[x.gw], med[x.gw]+15*time.Millisecond)
 		for _, e := range echoList {
+			if e.dst == x.gw && e.answered && e.rt <= gwLim {
+				x.gwOK = append(x.gwOK, e.at)
+			}
 			if e.dst != x.gw || !e.answered || e.rt <= gwLim || x.ours(e.at) || heldBy(e.at, true, e.rt) {
 				continue
 			}
@@ -748,10 +778,16 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 	if len(lostParts) > 0 {
 		d := listTop(lostParts, 5) + "." + x.during(allLost)
 		if x.hasGW {
-			if gwLost > 0 {
+			switch {
+			case gwLost > 0:
 				d += " The home router missed replies too, so at least part of this loss is inside the home network."
-			} else {
+			case x.fast && heldLostGW > 0:
+				d += " Outside the stalls reported above, the home router answered every one of its pings, ten a second, so this loss happened beyond it."
+			case x.fast || wanRun >= 2:
 				d += " The home router answered every ping, so this loss happened beyond it."
+			default:
+				// One ping a second to the router cannot vouch for the instants between.
+				d += " The home router answered every ping sent to it, but that is one a second here, and a stall on the local link shorter than that passes between two of them unseen. This loss is not placed on either side of the router."
 			}
 		}
 		// A lost ping or two is ordinary, and loss the home router shares is
@@ -778,13 +814,14 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 
 	// routerSlow reports whether pings to the home router were lost or
 	// clearly slow between from and to, and the slowest of them. With ten
-	// pings a second it can place a single lost packet on the local link.
+	// pings a second it can place a single lost packet on the local link; at
+	// one a second it can only when a ping happened to leave in that instant.
 	gwMed := time.Duration(0)
 	if ps := pings[x.gw]; x.hasGW && ps != nil {
 		gwMed = durPct(ps.rts, .5)
 	}
 	routerSlow := func(from, to time.Time) (bool, time.Duration) {
-		if gwMed == 0 || fastRate < 4 {
+		if gwMed == 0 {
 			return false, 0
 		}
 		lim := max(3*gwMed, gwMed+15*time.Millisecond)
@@ -986,10 +1023,40 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 	}
 
 	// ---- TCP ----
-	var conns, synRetx, noAnswer, upRetxFlows, mssSeen, mssLow, outSegs, inSegs int
+	var conns, upRetxFlows, mssSeen, mssLow, outSegs, inSegs int
 	var hs, rtts, fills []timed
-	var synParts, rstParts, slowParts []string
-	var synAt, upAt, dupAt, fillAt []time.Time
+	var rstParts, slowParts []string
+	// A connection that had to send its first packet again, split by where the
+	// packet went missing: away from any sign of local trouble, or in the same
+	// moment as lost or late pings to the home router.
+	var synAway, synLocal []string
+	var synAt, awayAt []time.Time
+	type synCand struct {
+		desc string
+		lost []time.Time
+	}
+	var unplaced []synCand
+	synLoss := func(f *tcpFlow, lost []time.Time, desc string) {
+		inStall, local := true, true
+		for _, t := range lost {
+			held := heldBy(t, false, 0)
+			slow, _ := routerSlow(t.Add(-250*time.Millisecond), t.Add(250*time.Millisecond))
+			inStall, local = inStall && held, local && (held || slow)
+		}
+		switch {
+		case inStall:
+			heldSyn++ // caught in a stall of the whole link, reported there
+			return
+		case local:
+			synLocal = append(synLocal, desc)
+			x.gwSlow = append(x.gwSlow, lost[0])
+		default:
+			unplaced = append(unplaced, synCand{desc, lost}) // placed once every stall is known
+		}
+		synAt = append(synAt, lost[0])
+		x.bad(lost[0], f.rip)
+	}
+	var upAt, dupAt, fillAt []time.Time
 	var reorder int
 	var worstRTT timed
 	var worstRTTip [4]byte
@@ -1002,15 +1069,10 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 				eager++
 				hs = append(hs, timed{f.syns[0], f.synAck.Sub(f.syns[0])})
 			case f.synAck.IsZero() && x.end.Sub(f.syns[0]) > 3*time.Second && len(f.rsts) == 0:
-				noAnswer++
-				synAt = append(synAt, f.syns[0])
-				x.bad(f.syns[0], f.rip)
-				synParts = append(synParts, fmt.Sprintf("%s at %s: %d SYN packets sent, no answer", x.name(f.rip), clock(f.syns[0]), len(f.syns)))
+				synLoss(f, f.syns, fmt.Sprintf("%s at %s: %d SYN packets sent, no answer", x.name(f.rip), clock(f.syns[0]), len(f.syns)))
 			case len(f.syns) > 1 && !f.synAck.IsZero():
-				synRetx++
-				synAt = append(synAt, f.syns[0])
-				x.bad(f.syns[0], f.rip)
-				synParts = append(synParts, fmt.Sprintf("%s at %s: SYN sent %d times, answered after %s", x.name(f.rip), clock(f.syns[0]), len(f.syns), msStr(f.synAck.Sub(f.syns[0]))))
+				// Every SYN but the last went unanswered.
+				synLoss(f, f.syns[:len(f.syns)-1], fmt.Sprintf("%s at %s: SYN sent %d times, answered after %s", x.name(f.rip), clock(f.syns[0]), len(f.syns), msStr(f.synAck.Sub(f.syns[0]))))
 			case !f.synAck.IsZero():
 				hs = append(hs, timed{f.syns[0], f.synAck.Sub(f.syns[0])})
 			}
@@ -1079,9 +1141,67 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 			slowParts = append(slowParts, s)
 		}
 	}
-	if synRetx+noAnswer > 0 {
-		add("bad", fmt.Sprintf("%d of %d new connections lost their first packet", synRetx+noAnswer, conns),
-			listTop(synParts, 4)+". A connection opens with a SYN packet; when no reply comes in time the computer sends it again, and the reply shows it answered the repeat. Either the first SYN or the server's reply to it was lost in transit."+x.during(synAt))
+	// A first packet lost in a moment when everything stalled, the home router
+	// included, was lost with the rest of it. An outage of seconds takes the
+	// router's pings a second apart, and a SYN sent between two of them is as
+	// much inside it as one sent beside them.
+	outages := x.stalls().local
+	for _, c := range unplaced {
+		inside := true
+		for _, t := range c.lost {
+			in := false
+			for _, w := range outages {
+				in = in || (!t.Before(w.from.Add(-time.Second)) && !t.After(w.to.Add(time.Second)))
+			}
+			inside = inside && in
+		}
+		if inside {
+			synLocal = append(synLocal, c.desc)
+		} else {
+			synAway = append(synAway, c.desc)
+			awayAt = append(awayAt, c.lost[0])
+		}
+	}
+	if n := len(synAway) + len(synLocal); n > 0 {
+		// One lost SYN is one packet: worth a line, and too little to call a
+		// fault. Loss the router's own pings share is the local link's.
+		d := listTop(append(append([]string(nil), synAway...), synLocal...), 4) + ". A connection opens with a SYN packet; when no reply comes in time the computer sends it again, and the reply shows it answered the repeat. Either the first SYN or the server's reply to it was lost in transit."
+		level, title := "watch", fmt.Sprintf("%d of %d new connections lost their first packet", n, conns)
+		switch {
+		case len(synAway) == 0:
+			title += " as your router's own pings faltered"
+			d += " Pings to your own router were lost or late in the same moment each time, so the packet was most likely lost on the local link and not beyond it."
+		case n == 1:
+			level, title = "info", "One new connection lost its first packet"
+			d += " One packet is too little to place: it may have been lost anywhere along the path."
+			if x.fast {
+				d += " Pings to your own router, ten a second, came back on time around it, so the local link was not stalled in that moment."
+			}
+		default:
+			// Several connections losing a SYN in the same instant are one
+			// hold-up of the path, reported below as such. Loss that keeps
+			// coming back is the problem.
+			sort.Slice(awayAt, func(i, j int) bool { return awayAt[i].Before(awayAt[j]) })
+			moments := 0
+			for i, t := range awayAt {
+				if i == 0 || t.Sub(awayAt[i-1]) > time.Second {
+					moments++
+				}
+			}
+			if moments >= 3 || (moments >= 2 && len(synAway)*10 >= conns) {
+				level = "bad"
+			}
+			if moments == 1 && len(synAway) > 1 {
+				d += " All of them left in the same second, so this was one hold-up of the path and not loss that kept coming back."
+			}
+			if len(synLocal) > 0 {
+				d += fmt.Sprintf(" In %d of these, pings to your own router were lost or late in the same moment, which places that loss on the local link.", len(synLocal))
+			}
+		}
+		add(level, title, d+x.during(synAt))
+	} else if heldSyn > 0 && len(hs) > 0 {
+		add("good", fmt.Sprintf("No connection lost its first packet outside those stalls (%d opened)", conns),
+			fmt.Sprintf("Typical handshake %s, slowest %s.", msStr(durPct(hs, .5)), msStr(worst(hs).d)))
 	} else if len(hs) > 0 {
 		add("good", fmt.Sprintf("All %d TCP connections opened on the first try", len(hs)),
 			fmt.Sprintf("Typical handshake %s, slowest %s.", msStr(durPct(hs, .5)), msStr(worst(hs).d)))
@@ -1120,7 +1240,7 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 	}
 	if eager > 0 {
 		add("info", plural(eager, "connection")+" repeated the first packet early",
-			"The operating system sent the opening SYN a second time after a few tens of milliseconds, before the server's answer arrived. The answer was to the first SYN, so nothing was lost; the server was a little slow to reply.")
+			"The operating system sent the opening SYN a second time within half a second, before any answer had arrived, and the connection still opened without the one-second wait a lost SYN costs. Nothing was held up.")
 	}
 	if len(rtts) >= 5 {
 		med := durPct(rtts, .5)
@@ -1150,9 +1270,14 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 		}
 		title := "The link to your router stalled " + times(len(silences))
 		why := " Everything pausing at once, your own router included, is the local link: Wi-Fi or the router."
-		if period, onBeat, gaps := regularWithin(starts, 300, 0.005); isRegular(onBeat, gaps) && period >= 3000 {
+		// The odd stall off the beat, or a beat too brief to register, must not
+		// hide the timer behind the rest.
+		if period, onBeat := beat(starts, 150); period >= 3000 && onBeat >= 4 && onBeat*3 >= len(starts)*2 {
 			title += ", every " + fmtPeriod(period)
 			why = " A stall that keeps time is a device on a timer, not the line: the access point, the router, or this computer's own radio."
+			if onBeat < len(starts) {
+				why = fmt.Sprintf(" %d of the %d keep that beat.", onBeat, len(starts)) + why
+			}
 		}
 		d := listTop(parts, 3) + ". Each time, nothing at all reached this computer, and then the held replies arrived together."
 		var caught []string
@@ -1168,6 +1293,9 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 		if heldDNS > 0 {
 			caught = append(caught, plural(heldDNS, "DNS lookup"))
 		}
+		if heldSyn > 0 {
+			caught = append(caught, plural(heldSyn, "new connection that had to send its first packet again", "new connections that had to send their first packet again"))
+		}
 		if len(caught) > 0 {
 			d += " Caught in them: " + strings.Join(caught, ", ") + "."
 		}
@@ -1179,7 +1307,7 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 	}
 
 	// ---- several destinations stalling at once ----
-	if w := x.stalls(); len(w.shared)+len(w.local) > 0 {
+	if w := x.stalls(); len(w.shared)+len(w.local)+len(w.unplaced) > 0 {
 		desc := func(ws []stallWin) string {
 			var parts []string
 			for _, s := range ws {
@@ -1201,6 +1329,14 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 		if len(w.local) > 0 {
 			add("watch", plural(len(w.local), "moment")+" when everything stalled, the home router included",
 				desc(w.local)+". When the router on your own network is slow at the same instant as everything else, the cause is inside the home: Wi-Fi or the router.")
+		}
+		if len(w.unplaced) > 0 {
+			why := "The home router is pinged once a second in this capture and no ping to it was in flight in that instant"
+			if pings[x.gw] == nil {
+				why = "No ping to the home router is in this capture"
+			}
+			add("watch", plural(len(w.unplaced), "moment")+" when several destinations stalled at once, side of the router unknown",
+				desc(w.unplaced)+". "+why+", so the packets cannot say whether the hold-up was on the local link or beyond the router. The ten-a-second ping to the router settles this where it runs.")
 		}
 	}
 
@@ -1278,8 +1414,18 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 			hasProblem = true
 		}
 	}
-	if !hasProblem {
-		add("info", "Nothing was lost in this window", "The packets show no loss, resets or errors for pingocchio's test traffic. If the connection felt slow here, the cause was replies taking longer, not packets going missing; the timings above show by how much.")
+	stray := false // a single packet went missing, noted above and too little to be a finding
+	for _, i := range ins {
+		stray = stray || (i.Level == "info" && (strings.Contains(i.Title, "went unanswered") || strings.Contains(i.Title, "lost its first packet")))
+	}
+	const allClear = "Nothing was lost in this window"
+	const noPattern = "No pattern of loss in this window"
+	switch {
+	case hasProblem:
+	case stray:
+		add("info", noPattern, "A stray packet went missing, which every connection sees now and then. Nothing else in pingocchio's test traffic shows loss, resets or errors.")
+	default:
+		add("info", allClear, "The packets show no loss, resets or errors for pingocchio's test traffic. If the connection felt slow here, the cause was replies taking longer, not packets going missing; the timings above show by how much.")
 	}
 	rank := map[string]int{"bad": 0, "watch": 1, "info": 2, "good": 3}
 	sort.SliceStable(ins, func(i, j int) bool {
@@ -1290,7 +1436,7 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 	})
 	if !hasProblem { // lead with the conclusion, which was added last
 		for i := range ins {
-			if ins[i].Title == "Nothing was lost in this window" {
+			if ins[i].Title == allClear || ins[i].Title == noPattern {
 				top := ins[i]
 				copy(ins[1:i+1], ins[:i])
 				ins[0] = top
@@ -1302,29 +1448,69 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 	return a
 }
 
-// insightOrder ranks findings of equal severity: what says most about where
-// the fault lies comes first.
-var insightOrder = []string{"link to your router stalled", "stalled together", "everything stalled", "on the local link", "lost their first packet", "were reset", "ings went unanswered",
-	"gaps in data arriving", "had to resend", "DNS trouble", "One DNS", "error messages", "long waits", "already had", "arrived late", "capture itself missed"}
+// insightKinds lists the kinds of finding by the words that mark their
+// titles, with a name for each that reads without its counts. The order ranks
+// findings of equal severity: what says most about where the fault lies
+// comes first.
+var insightKinds = []struct{ mark, name string }{
+	{"link to your router stalled", "the link to your router stalled"},
+	{"stalled together", "unrelated destinations stalled together"},
+	{"everything stalled", "everything stalled, the home router included"},
+	{"stalled at once", "several destinations stalled at once"},
+	{"on the local link", "brief holds on the local link"},
+	{"lost their first packet", "new connections lost their first packet"},
+	{"lost its first packet", "a new connection lost its first packet"},
+	{" reset", "connections were reset"},
+	{"ings went unanswered", "pings went unanswered"},
+	{"in data arriving", "gaps in data arriving from servers"},
+	{"had to resend", "this computer had to resend data"},
+	{"DNS trouble", "DNS trouble"},
+	{"One DNS", "a single DNS lookup"},
+	{"error messages", "routers on the path sent back error messages"},
+	{"long wait", "long waits on open connections"},
+	{"already had", "servers resent packets this computer already had"},
+	{"arrived late", "ping replies arrived late"},
+	{"capture itself missed", "the capture itself missed packets"},
+}
 
 func insightPrio(title string) int {
-	for i, k := range insightOrder {
-		if strings.Contains(title, k) {
+	for i, k := range insightKinds {
+		if strings.Contains(title, k.mark) {
 			return i
 		}
 	}
-	return len(insightOrder)
+	return len(insightKinds)
+}
+
+// insightKind names the kind of finding a title belongs to, so the same
+// finding in several captures can be counted as one.
+func insightKind(title string) string {
+	if i := insightPrio(title); i < len(insightKinds) {
+		return insightKinds[i].name
+	}
+	return strings.TrimLeft(title, "0123456789 ")
 }
 
 type stallWin struct {
 	from, to time.Time
 	who      []string
 }
-type stallSets struct{ shared, local []stallWin }
+type stallSets struct{ shared, local, unplaced []stallWin }
+
+// routerSeen reports whether a ping to the home router left between from and
+// to and came back on time: the one thing that shows the local link was
+// carrying traffic in that moment.
+func (x *analyzer) routerSeen(from, to time.Time) bool {
+	i := sort.Search(len(x.gwOK), func(i int) bool { return !x.gwOK[i].Before(from) })
+	return i < len(x.gwOK) && !x.gwOK[i].After(to)
+}
 
 // stalls finds moments when three or more unrelated destinations had trouble
 // within the same second or two, and splits them by whether the home router
-// was caught up in it.
+// was caught up in it. A stall is placed beyond the router only when a ping
+// to the router went out during it and came back on time. Pinged once a
+// second, the router is silent through most brief stalls, and silence is not
+// an alibi.
 func (x *analyzer) stalls() stallSets {
 	var out stallSets
 	ev := x.events
@@ -1358,10 +1544,13 @@ func (x *analyzer) stalls() stallSets {
 				who = append(who[:4], fmt.Sprintf("%d more", len(who)-4))
 			}
 			w := stallWin{ev[i].at, ev[j-1].at, who}
-			if gw {
+			switch {
+			case gw:
 				out.local = append(out.local, w)
-			} else {
+			case !x.hasGW || x.fast || x.routerSeen(w.from, w.to):
 				out.shared = append(out.shared, w)
+			default:
+				out.unplaced = append(out.unplaced, w)
 			}
 		}
 		i = j

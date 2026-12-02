@@ -387,7 +387,33 @@ func TestEagerSynRepeatIsNotALoss(t *testing.T) {
 		synWithTS(1000, tLocal, tC, 20002, 443, 1000, 0, tcpSYN, 1500, 0),
 		synWithTS(1020, tC, tLocal, 443, 20002, 9000, 1001, tcpSYN|tcpACK, 77, 1500),
 	}
-	mustFind(t, analyzePackets(lost, opts()), "1 of 1 new connections lost their first packet", "bad")
+	a = analyzePackets(lost, opts())
+	if in := mustFind(t, a, "One new connection lost its first packet", "info"); !strings.Contains(in.Detail, "too little to place") {
+		t.Errorf("a single lost SYN was given a cause: %s", in.Detail)
+	}
+	if in := find(a, "Nothing was lost"); in != nil {
+		t.Error("the capture is called free of loss next to a lost SYN")
+	}
+
+	// A repeat a few tens of milliseconds in costs nothing, even when it is
+	// the repeat that gets the answer.
+	second := []Packet{
+		synWithTS(0, tLocal, tC, 20003, 443, 1000, 0, tcpSYN, 500, 0),
+		synWithTS(30, tLocal, tC, 20003, 443, 1000, 0, tcpSYN, 530, 0),
+		synWithTS(37, tC, tLocal, 443, 20003, 9000, 1001, tcpSYN|tcpACK, 77, 530),
+	}
+	if in := find(analyzePackets(second, opts()), "first packet"); in == nil || in.Level != "info" || !strings.Contains(in.Title, "early") {
+		t.Errorf("a connection open in 37 ms was reported as losing its first packet: %+v", in)
+	}
+
+	// The answer echoes the first SYN but arrives a second late: the server's
+	// first reply was lost on the way back, and that is a loss.
+	replyLost := []Packet{
+		synWithTS(0, tLocal, tC, 20004, 443, 1000, 0, tcpSYN, 500, 0),
+		synWithTS(1000, tLocal, tC, 20004, 443, 1000, 0, tcpSYN, 1500, 0),
+		synWithTS(1020, tC, tLocal, 443, 20004, 9000, 1001, tcpSYN|tcpACK, 77, 500),
+	}
+	mustFind(t, analyzePackets(replyLost, opts()), "One new connection lost its first packet", "info")
 }
 
 func TestRetransmissionsAloneAreNotAStall(t *testing.T) {
@@ -496,7 +522,8 @@ func TestRegularFindsTheBeat(t *testing.T) {
 
 func TestPrimaryClass(t *testing.T) {
 	for class, want := range map[string]string{"resolver": "resolver", "dns+resolver": "dns", "destination+resolver": "resolver", "lan+resolver": "lan", "dns+isp": "isp",
-		"one-off": "one-off", "one-off+resolver": "resolver", "destination+one-off": "destination"} {
+		"one-off": "one-off", "one-off+resolver": "resolver", "destination+one-off": "destination",
+		"dns-router": "resolver", "dns-router+one-off": "resolver", "dns+dns-router": "dns", "destination+dns-router": "resolver"} {
 		if got := primaryClass(class); got != want {
 			t.Errorf("primaryClass(%q) = %q, want %q", class, got, want)
 		}
@@ -761,16 +788,19 @@ func TestEverythingFailingWithTheRouterIsTheLocalLink(t *testing.T) {
 	base := t0.UnixMilli()
 	minute := func(at int64, routerToo bool) map[string]*agg {
 		m := map[string]*agg{}
-		lost := func(kind, target string) {
-			m[kind+"|"+target] = &agg{kind: kind, target: target, n: 12, fails: 1, errs: map[string]int{"timeout": 1}, p95: 30, bad: [][2]int64{{at + 45000, at + 46000}}}
+		lost := func(target string) { // a lookup that got no answer
+			m["dns|"+target] = &agg{kind: "dns", target: target, n: 12, fails: 1, errs: map[string]int{"timeout": 1}, p95: 30, bad: []badProbe{{at: at + 45000, ms: 3000, failed: true}}}
 		}
-		lost("dns", "1.1.1.1/cached")
-		lost("dns", "9.9.9.9/cached")
-		lost("tcp", "github.com")
-		lost("tcp", "8.8.8.8")
+		resent := func(target string) { // a connection that needed its first packet sent again
+			m["tcp|"+target] = &agg{kind: "tcp", target: target, n: 12, slow: 1, errs: map[string]int{}, p95: 1023, max: 1023, bad: []badProbe{{at: at + 45010, ms: 1023}}}
+		}
+		lost("1.1.1.1/cached")
+		lost("9.9.9.9/cached")
+		resent("github.com")
+		resent("8.8.8.8")
 		gw := &agg{kind: "icmp", target: "gateway", n: 60, p95: 8, errs: map[string]int{}}
 		if routerToo { // the router's own ping was lost in that same second
-			gw.fails, gw.bad = 1, [][2]int64{{at + 45070, at + 46070}}
+			gw.fails, gw.bad = 1, []badProbe{{at: at + 45070, ms: 1000, failed: true}}
 		}
 		m["icmp|gateway"] = gw
 		return m
@@ -788,4 +818,182 @@ func TestEverythingFailingWithTheRouterIsTheLocalLink(t *testing.T) {
 	if c, _ := class(base+30*60000, false); c != "isp" {
 		t.Errorf("the same failures with the router answering were filed as %q, want isp", c)
 	}
+}
+
+// A computer that moves from Wi-Fi to a cable mid-capture probes from two
+// addresses. Both are this computer.
+func TestSecondLocalAddressIsStillThisComputer(t *testing.T) {
+	other := ip4("192.168.1.60")
+	var p []Packet
+	for i := 0; i < 6; i++ {
+		src, ms, lport := tLocal, i*2000, uint16(20001+i)
+		if i >= 3 {
+			src = other
+		}
+		p = append(p,
+			synTCP(at(ms), src, tC, lport, 443, 1000, 0, tcpSYN, 0, 64, 1460),
+			synTCP(at(ms+20), tC, src, 443, lport, 5000, 1001, tcpSYN|tcpACK, 0, 55, 1460),
+			synTCP(at(ms+21), src, tC, lport, 443, 1001, 5001, tcpACK, 0, 64, 0),
+			// The probe hangs up with a reset of its own once it has its answer.
+			synTCP(at(ms+25), src, tC, lport, 443, 1001, 5001, tcpRST|tcpACK, 0, 64, 0))
+	}
+	a := analyzePackets(p, opts())
+	if in := find(a, " reset"); in != nil {
+		t.Errorf("this computer hanging up from its second address was read as a reset from outside: %s", in.Detail)
+	}
+	mustFind(t, a, "All 6 TCP connections opened on the first try", "good")
+}
+
+// lossyConnect is a connection whose first packet got no answer and whose
+// repeat a second later did.
+func lossyConnect(ms int, remote [4]byte, lport uint16) []Packet {
+	return append([]Packet{synTCP(at(ms), tLocal, remote, lport, 443, 1000, 0, tcpSYN, 0, 64, 1460)}, handshake(ms+1000, remote, lport, 20)...)
+}
+
+func TestFirstPacketLostInAStallBelongsToTheStall(t *testing.T) {
+	// A connection opened in the instant of the third stall of the link, and
+	// two opened while it was carrying traffic.
+	p := append(linkWithStalls(300, 40000, 200), lossyConnect(13000+2*40000+50, tC, 20001)...)
+	p = append(append(p, handshake(5000, tA, 20002, 20)...), handshake(150000, tB, 20003, 20)...)
+	sort.SliceStable(p, func(i, j int) bool { return p[i].TS.Before(p[j].TS) })
+	a := analyzePackets(p, opts())
+	in := mustFind(t, a, "The link to your router stalled", "watch")
+	if !strings.Contains(in.Detail, "1 new connection that had to send its first packet again") {
+		t.Errorf("the stall finding does not count the connection it caught: %s", in.Detail)
+	}
+	mustFind(t, a, "No connection lost its first packet outside those stalls (3 opened)", "good")
+	for _, title := range []string{"new connection lost its first packet", "lost their first packet"} {
+		if in := find(a, title); in != nil {
+			t.Errorf("a first packet lost in a stall of the whole link was reported apart from it: %s", in.Title)
+		}
+	}
+}
+
+func TestLostFirstPacketsAreGradedByHowOftenNotHowMany(t *testing.T) {
+	clean := func(n int) (p []Packet) {
+		for i := 0; i < n; i++ {
+			p = append(p, handshake(i*2000, tA, uint16(20100+i), 20)...)
+		}
+		return
+	}
+	analyze := func(p []Packet) *Analysis {
+		sort.SliceStable(p, func(i, j int) bool { return p[i].TS.Before(p[j].TS) })
+		return analyzePackets(p, opts())
+	}
+	// Three connections to three places lose their first packet in the same
+	// instant: one hold-up, however many it caught.
+	p := append(clean(10), lossyConnect(7300, tA, 20001)...)
+	p = append(append(p, lossyConnect(7310, tB, 20002)...), lossyConnect(7320, tC, 20003)...)
+	a := analyze(p)
+	if in := mustFind(t, a, "3 of 13 new connections lost their first packet", "watch"); !strings.Contains(in.Detail, "one hold-up of the path and not loss that kept coming back") {
+		t.Errorf("three losses in one instant: %s", in.Detail)
+	}
+	// No ping to the router is in these packets, so nothing places the hold-up.
+	if in := mustFind(t, a, "1 moment when several destinations stalled at once, side of the router unknown", "watch"); !strings.Contains(in.Detail, "No ping to the home router is in this capture") {
+		t.Errorf("unplaced stall: %s", in.Detail)
+	}
+	// The same three losses at three separate moments keep coming back.
+	p = append(clean(10), lossyConnect(3300, tA, 20001)...)
+	p = append(append(p, lossyConnect(9300, tB, 20002)...), lossyConnect(15300, tC, 20003)...)
+	mustFind(t, analyze(p), "3 of 13 new connections lost their first packet", "bad")
+	// Two moments among forty connections is a watch. Among a dozen it is a problem.
+	two := append(lossyConnect(3300, tB, 20001), lossyConnect(9300, tC, 20002)...)
+	mustFind(t, analyze(append(clean(38), two...)), "2 of 40 new connections lost their first packet", "watch")
+	mustFind(t, analyze(append(clean(10), two...)), "2 of 12 new connections lost their first packet", "bad")
+}
+
+func TestFirstPacketLostWithTheRoutersPingIsLocal(t *testing.T) {
+	var p []Packet
+	for sec := 0; sec < 30; sec++ {
+		p = append(p, synEcho(at(sec*1000), tLocal, tGW, false, 0, uint16(sec), 64))
+		if sec != 7 && sec != 19 { // the router's own ping is lost in those two seconds
+			p = append(p, synEcho(at(sec*1000+5), tGW, tLocal, true, 0, uint16(sec), 64))
+		}
+		p = append(p, handshake(sec*1000+500, tA, uint16(20100+sec), 20)...)
+	}
+	p = append(append(p, lossyConnect(7050, tB, 20001)...), lossyConnect(19050, tC, 20002)...)
+	sort.SliceStable(p, func(i, j int) bool { return p[i].TS.Before(p[j].TS) })
+	in := mustFind(t, analyzePackets(p, opts()), "2 of 32 new connections lost their first packet as your router's own pings faltered", "watch")
+	if !strings.Contains(in.Detail, "most likely lost on the local link") {
+		t.Errorf("unexpected detail: %s", in.Detail)
+	}
+}
+
+// Pinged once a second, the router is silent through most brief stalls, and
+// silence is not an alibi.
+func TestStallWithNoRouterPingInFlightIsNotPlaced(t *testing.T) {
+	var p []Packet
+	for sec := 0; sec < 12; sec++ {
+		p = append(p, synEcho(at(sec*1000), tLocal, tGW, false, 0, uint16(sec), 64), synEcho(at(sec*1000+5), tGW, tLocal, true, 0, uint16(sec), 64))
+		for j, dst := range [][4]byte{tA, tB, tC} {
+			ms := sec*1000 + 500 + j*10 // half a second after the router's ping
+			p = append(p, synEcho(at(ms), tLocal, dst, false, uint16(j+1), uint16(sec), 64))
+			if sec != 5 {
+				p = append(p, synEcho(at(ms+15), dst, tLocal, true, uint16(j+1), uint16(sec), 57))
+			}
+		}
+	}
+	a := analyzePackets(p, opts())
+	if in := mustFind(t, a, "1 moment when several destinations stalled at once, side of the router unknown", "watch"); !strings.Contains(in.Detail, "no ping to it was in flight in that instant") {
+		t.Errorf("unexpected detail: %s", in.Detail)
+	}
+	if in := find(a, "stalled together"); in != nil {
+		t.Errorf("a stall the router's ping never saw was placed beyond the router: %s", in.Detail)
+	}
+	if in := find(a, "went unanswered"); in == nil || in.Level == "bad" || !strings.Contains(in.Detail, "not placed on either side of the router") {
+		t.Errorf("one lost round of pings was placed on one side of the router: %+v", in)
+	}
+}
+
+func TestInsightKind(t *testing.T) {
+	same := [][2]string{
+		{"3 of 40 new connections lost their first packet", "12 of 55 new connections lost their first packet as your router's own pings faltered"},
+		{"The link to your router stalled 8 times, every 40 seconds", "The link to your router stalled twice"},
+		{"1 moment when unrelated destinations stalled together", "4 moments when unrelated destinations stalled together"},
+	}
+	for _, s := range same {
+		if insightKind(s[0]) != insightKind(s[1]) {
+			t.Errorf("%q and %q are the same finding, counted as %q and %q", s[0], s[1], insightKind(s[0]), insightKind(s[1]))
+		}
+	}
+	if insightKind("One new connection lost its first packet") == insightKind("3 of 40 new connections lost their first packet") {
+		t.Error("a single lost first packet is counted with loss that keeps coming back")
+	}
+	if got := insightKind("17 odd things"); got != "odd things" {
+		t.Errorf("a finding of no listed kind is named %q, want its title without the count", got)
+	}
+	if insightPrio("The link to your router stalled twice") >= insightPrio("2 pings arrived late") {
+		t.Error("a stalled link should rank above late pings")
+	}
+}
+
+// An outage of seconds that takes the home router with it also takes the
+// connections opened during it. Those are not loss beyond the router.
+func TestFirstPacketsLostInALocalOutageAreLocal(t *testing.T) {
+	var p []Packet
+	for sec := 0; sec < 30; sec++ {
+		out := sec >= 5 && sec <= 10 // nothing answers for six seconds, the router included
+		for j, dst := range [][4]byte{tGW, tA, tB, tC} {
+			ms := sec*1000 + j*10
+			p = append(p, synEcho(at(ms), tLocal, dst, false, uint16(j), uint16(sec), 64))
+			if !out {
+				p = append(p, synEcho(at(ms+15), dst, tLocal, true, uint16(j), uint16(sec), 57))
+			}
+		}
+		if !out {
+			p = append(p, handshake(sec*1000+500, tA, uint16(20100+sec), 20)...)
+		}
+	}
+	// Three connections opened as the outage began never get an answer.
+	for i, dst := range [][4]byte{tA, tB, tC} {
+		for n := 0; n < 5; n++ {
+			p = append(p, synTCP(at(5300+i*10+n*1000), tLocal, dst, uint16(20001+i), 443, 1000, 0, tcpSYN, 0, 64, 1460))
+		}
+	}
+	// One opened in its last second gets through on the repeat.
+	p = append(p, lossyConnect(10400, tC, 20010)...)
+	sort.SliceStable(p, func(i, j int) bool { return p[i].TS.Before(p[j].TS) })
+	a := analyzePackets(p, opts())
+	mustFind(t, a, "1 moment when everything stalled, the home router included", "watch")
+	mustFind(t, a, "4 of 28 new connections lost their first packet as your router's own pings faltered", "watch")
 }

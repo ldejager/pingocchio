@@ -97,7 +97,7 @@ func describeIGD(ctx context.Context, loc string) (*igd, error) {
 			base = b
 		}
 	}
-	g := &igd{name: strings.TrimSpace(root.Device.Manufacturer + " " + root.Device.ModelName + " (" + root.Device.FriendlyName + ")")}
+	g := &igd{name: routerName(root.Device.Manufacturer, root.Device.ModelName, root.Device.FriendlyName)}
 	var walk func(d upnpDevice)
 	walk = func(d upnpDevice) {
 		for _, s := range d.Services {
@@ -283,4 +283,22 @@ func waitCtx(ctx context.Context, d time.Duration) bool {
 	case <-time.After(d):
 		return true
 	}
+}
+
+// routerName puts a router's maker, model and given name together without
+// saying the same thing twice. Many routers repeat the maker in the model and
+// the model in the name.
+func routerName(maker, model, friendly string) string {
+	maker, model, friendly = strings.TrimSpace(maker), strings.TrimSpace(model), strings.TrimSpace(friendly)
+	name := model
+	if !strings.HasPrefix(strings.ToLower(model), strings.ToLower(maker)) {
+		name = strings.TrimSpace(maker + " " + model)
+	}
+	switch {
+	case name == "":
+		return friendly
+	case friendly != "" && !strings.Contains(strings.ToLower(name), strings.ToLower(friendly)):
+		name += " (" + friendly + ")"
+	}
+	return name
 }

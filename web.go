@@ -235,7 +235,16 @@ type Incident struct {
 	End     int64  `json:"end"`
 	Class   string `json:"class"`
 	Reasons string `json:"reasons"`
+	Primary string `json:"primary"` // the one cause it is attributed to
 }
+
+func (i Incident) primary() string {
+	if i.Primary != "" {
+		return i.Primary
+	}
+	return primaryClass(i.Class)
+}
+
 type Event struct {
 	TS     int64  `json:"ts"`
 	Kind   string `json:"kind"`
@@ -248,14 +257,16 @@ type Gap struct {
 
 func (s *Store) incidents(from, to int64) []Incident {
 	var out []Incident
-	rows, err := s.db.Query("SELECT id,start,end,class,reasons FROM incidents WHERE end>=? AND start<=? ORDER BY start DESC", from, to)
+	rows, err := s.db.Query("SELECT id,start,end,class,reasons,COALESCE(mins,'') FROM incidents WHERE end>=? AND start<=? ORDER BY start DESC", from, to)
 	if err != nil {
 		return out
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var i Incident
-		rows.Scan(&i.ID, &i.Start, &i.End, &i.Class, &i.Reasons)
+		var mins string
+		rows.Scan(&i.ID, &i.Start, &i.End, &i.Class, &i.Reasons, &mins)
+		i.Primary = primaryOf(i.Class, mins)
 		out = append(out, i)
 	}
 	return out
@@ -319,6 +330,8 @@ type Bundle struct {
 	Version     string            `json:"version"`
 	Stalls      *StallStats       `json:"stalls,omitempty"`
 	stallList   []Stall
+	holds       []hold // moments the link to the router held packets; nil when raw samples do not cover the period
+	lostFirst   *lostFirst
 }
 
 // bundle gathers everything the dashboard shows for a period. The live page
@@ -355,6 +368,8 @@ func (s *Store) bundle(from, to int64, agg string, withCharts bool) (*Bundle, er
 	}
 	b.LoadTests = s.loadTests(from, to)
 	s.loadStalls(b)
+	b.holds = s.periodHolds(b)
+	b.lostFirst = s.lostFirstPackets(b)
 	b.Captures = s.captures(from, to)
 	b.Info["capture_status"] = s.getMeta("capture_status")
 	b.Info["capture_on"] = s.getMeta("capture_on")
