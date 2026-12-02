@@ -478,6 +478,9 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 					e.answered, e.rt, e.ttl = true, k.ts.Sub(e.at), k.ttl
 				}
 			case !out && k.inner:
+				if !k.aboutOurs() {
+					continue // an error about another program's traffic, not this tool's
+				}
 				// Our own traceroute probes (UDP to ports 33434+) draw these on purpose.
 				tr := k.inProto == 17 && k.inDport >= 33434 && k.inDport <= 33600
 				errs = append(errs, icmpErr{at: k.ts, from: k.src, typ: k.icmpType, code: k.icmpCode, mtu: k.icmpMTU, about: k.inDst, hasAbout: true, traceroute: tr})
@@ -498,9 +501,76 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 			"The computer was too busy to record every packet in this window, so loss counts below may be overstated.")
 	}
 
+	// ---- moments when nothing arrived ----
+	// The ten-a-second ping to the home router means a reply is due every
+	// tenth of a second. A gap in everything arriving is then the local link
+	// holding packets, seen directly instead of inferred from late replies.
+	type silence struct{ from, to time.Time }
+	var silences []silence
+	sentTo := map[[4]byte][]time.Time{}
+	for _, e := range echoList {
+		sentTo[e.dst] = append(sentTo[e.dst], e.at)
+	}
+	// every is the usual gap between pings to an address.
+	every := func(ip [4]byte) time.Duration {
+		ts := sentTo[ip]
+		if len(ts) < 3 {
+			return time.Second
+		}
+		gaps := make([]timed, 0, len(ts)-1)
+		for i := 1; i < len(ts); i++ {
+			gaps = append(gaps, timed{ts[i], ts[i].Sub(ts[i-1])})
+		}
+		return durPct(gaps, .5)
+	}
+	var fastDst [4]byte
+	fastRate := 0.0
+	for ip, ts := range sentTo {
+		if r := float64(len(ts)) / max(x.end.Sub(dec[0].ts).Seconds(), 1); r > fastRate {
+			fastDst, fastRate = ip, r
+		}
+	}
+	if fastRate >= 4 && (!x.hasGW || fastDst == x.gw) {
+		// Only the home router is pinged this often, so a capture read
+		// without being told the router's address can still tell which it is.
+		x.gw, x.hasGW = fastDst, true
+		var last time.Time
+		for i := range dec {
+			k := &dec[i]
+			if k.src == x.local {
+				continue
+			}
+			if gap := k.ts.Sub(last); !last.IsZero() && gap >= 150*time.Millisecond && gap < 30*time.Second && !x.ours(last) && !x.ours(k.ts) {
+				// A gap only counts when pings were going out during it.
+				ts := sentTo[fastDst]
+				if i := sort.Search(len(ts), func(i int) bool { return !ts[i].Before(last) }); i < len(ts) && ts[i].Before(k.ts.Add(-20*time.Millisecond)) {
+					silences = append(silences, silence{last, k.ts})
+				}
+			}
+			last = k.ts
+		}
+	}
+	// heldBy reports whether a probe sent at t was caught in a stall: sent
+	// during it or just before it, with its reply, if any, arriving only
+	// once the stall let go.
+	heldBy := func(t time.Time, answered bool, rt time.Duration) bool {
+		for _, s := range silences {
+			if !t.Before(s.to) || t.Before(s.from.Add(-150*time.Millisecond)) {
+				continue
+			}
+			if !answered || (rt >= 50*time.Millisecond && !t.Add(rt).Before(s.to.Add(-time.Millisecond))) {
+				return true
+			}
+		}
+		return false
+	}
+	var heldLostGW, heldLostWAN, heldLate, heldDNS int
+
 	// ---- ping ----
 	type pingStat struct {
 		sent, lost, late, run, maxRun int
+		runFrom                       time.Time
+		maxRunDur                     time.Duration
 		rts                           []timed
 		lostAt                        []time.Time
 		ttls                          map[uint8]int
@@ -522,6 +592,20 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 			continue // too close to the end of the capture to judge
 		}
 		ps.sent++
+		if heldBy(e.at, e.answered, e.rt) {
+			// Caught in a stall of the whole link. That is reported once, as
+			// what it is, and not again as this address losing pings.
+			switch {
+			case e.answered:
+				heldLate++
+			case x.hasGW && e.dst == x.gw:
+				heldLostGW++
+			default:
+				heldLostWAN++
+			}
+			ps.run = 0
+			continue
+		}
 		if e.answered {
 			ps.rts = append(ps.rts, timed{e.at, e.rt})
 			ps.ttls[e.ttl]++
@@ -529,9 +613,13 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 		} else {
 			ps.lost++
 			ps.lostAt = append(ps.lostAt, e.at)
+			if ps.run == 0 {
+				ps.runFrom = e.at
+			}
 			if ps.run++; ps.run > ps.maxRun {
 				ps.maxRun = ps.run
 			}
+			ps.maxRunDur = max(ps.maxRunDur, e.at.Sub(ps.runFrom)+every(e.dst))
 			x.bad(e.at, e.dst)
 		}
 	}
@@ -567,7 +655,7 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 		}
 		gwLim := max(3*med[x.gw], med[x.gw]+15*time.Millisecond)
 		for _, e := range echoList {
-			if e.dst != x.gw || !e.answered || e.rt <= gwLim || x.ours(e.at) {
+			if e.dst != x.gw || !e.answered || e.rt <= gwLim || x.ours(e.at) || heldBy(e.at, true, e.rt) {
 				continue
 			}
 			x.gwSlow = append(x.gwSlow, e.at)
@@ -644,7 +732,7 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 		if ps.lost > 0 {
 			s := fmt.Sprintf("%s: %d of %d unanswered", x.name(ip), ps.lost, ps.sent)
 			if ps.maxRun > 1 {
-				s += fmt.Sprintf(", up to %d in a row (about %d s of silence)", ps.maxRun, ps.maxRun)
+				s += fmt.Sprintf(", up to %d in a row (about %s of silence)", ps.maxRun, msStr(ps.maxRunDur))
 			}
 			lostParts = append(lostParts, s)
 			allLost = append(allLost, ps.lostAt...)
@@ -679,11 +767,38 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 			level, title = "watch", "Pings went unanswered"
 		}
 		add(level, title, d)
+	} else if totalSent > 0 && heldLostGW+heldLostWAN > 0 {
+		add("good", fmt.Sprintf("No ping was lost outside those stalls (%s sent)", commas(totalSent)), "Every other echo request in this window got its reply.")
 	} else if totalSent > 0 {
-		add("good", fmt.Sprintf("No ping was lost (%d sent)", totalSent), "Every echo request in this window got its reply.")
+		add("good", fmt.Sprintf("No ping was lost (%s sent)", commas(totalSent)), "Every echo request in this window got its reply.")
 	}
 	if len(lateParts) > 0 {
 		add("watch", "Some ping replies arrived late", listTop(lateParts, 5)+". The packets were delayed, not lost.")
+	}
+
+	// routerSlow reports whether pings to the home router were lost or
+	// clearly slow between from and to, and the slowest of them. With ten
+	// pings a second it can place a single lost packet on the local link.
+	gwMed := time.Duration(0)
+	if ps := pings[x.gw]; x.hasGW && ps != nil {
+		gwMed = durPct(ps.rts, .5)
+	}
+	routerSlow := func(from, to time.Time) (bool, time.Duration) {
+		if gwMed == 0 || fastRate < 4 {
+			return false, 0
+		}
+		lim := max(3*gwMed, gwMed+15*time.Millisecond)
+		slow, worst := false, time.Duration(0)
+		for _, e := range echoList {
+			if e.dst != x.gw || e.at.Before(from) || e.at.After(to) {
+				continue
+			}
+			if !e.answered || e.rt > lim {
+				slow = true
+			}
+			worst = max(worst, e.rt)
+		}
+		return slow, worst
 	}
 
 	// ---- DNS ----
@@ -692,6 +807,8 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 		rts, late       []timed
 		lostAt          []time.Time
 		pathOK, pathBad int
+		local           int // lost while the home router's own pings were struggling
+		localWorst      time.Duration
 	}
 	dnsBy := map[[4]byte]*dnsStat{}
 	var dnsOrder [][4]byte
@@ -709,11 +826,18 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 			continue
 		}
 		ds.n++
+		if heldBy(q.at, q.answered, q.rt) {
+			heldDNS++ // caught in a stall of the whole link, reported there
+			continue
+		}
 		if !q.answered {
 			ds.lost++
 			ds.lostAt = append(ds.lostAt, q.at)
 			x.bad(q.at, q.server)
-			if ok := pingOK(q.server, q.at, q.at.Add(3*time.Second)); ok != nil {
+			if slow, worst := routerSlow(q.at.Add(-250*time.Millisecond), q.at.Add(250*time.Millisecond)); slow {
+				ds.local++
+				ds.localWorst = max(ds.localWorst, worst)
+			} else if ok := pingOK(q.server, q.at, q.at.Add(3*time.Second)); ok != nil {
 				if *ok {
 					ds.pathOK++
 				} else {
@@ -731,9 +855,11 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 	type dnsFinding struct {
 		level, who, what string
 		at               []time.Time
+		lost, late, errs int
 	}
 	var dnsFound []dnsFinding
-	var dnsPathOK, dnsPathBad int
+	var dnsPathOK, dnsPathBad, dnsLocal int
+	var dnsLocalWorst time.Duration
 	for _, ip := range dnsOrder {
 		ds := dnsBy[ip]
 		dnsTotal += ds.n
@@ -769,22 +895,35 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 		}
 		dnsPathOK += ds.pathOK
 		dnsPathBad += ds.pathBad
+		dnsLocal += ds.local
+		dnsLocalWorst = max(dnsLocalWorst, ds.localWorst)
 		var at []time.Time
 		at = append(at, ds.lostAt...)
 		for _, r := range ds.late {
 			at = append(at, r.at)
 		}
+		// One lost or late lookup is one packet: worth a line, and far too
+		// little to call trouble with a resolver. Three is a pattern.
 		level := "watch"
-		if ds.lost > 0 || len(ds.late) >= 3 {
+		switch n := ds.lost + len(ds.late); {
+		case n >= 3:
 			level = "bad"
+		case n == 1 && ds.errs == 0:
+			level = "info"
 		}
-		dnsFound = append(dnsFound, dnsFinding{level, x.name(ip), strings.Join(parts, "; "), at})
+		dnsFound = append(dnsFound, dnsFinding{level, x.name(ip), strings.Join(parts, "; "), at, ds.lost, len(ds.late), ds.errs})
 	}
 	if len(dnsFound) > 0 {
 		// One finding, however many resolvers: several failing together is
 		// itself the evidence that the path, not a resolver, was at fault.
 		title, level := "DNS trouble with "+dnsFound[0].who, dnsFound[0].level
 		d := dnsFound[0].what + "."
+		single := len(dnsFound) == 1 && dnsFound[0].lost+dnsFound[0].late == 1 && dnsFound[0].errs == 0
+		if single && dnsFound[0].lost == 1 {
+			title = "One DNS lookup to " + dnsFound[0].who + " went unanswered"
+		} else if single {
+			title = "One DNS answer from " + dnsFound[0].who + " arrived late"
+		}
 		var at []time.Time
 		if len(dnsFound) > 1 {
 			title = fmt.Sprintf("DNS trouble with %d resolvers at once", len(dnsFound))
@@ -815,7 +954,18 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 			}
 		}
 		switch {
-		case dnsPathOK > 0 && dnsPathBad == 0:
+		case dnsLocal > 0 && dnsPathOK == 0 && dnsPathBad == 0:
+			if dnsLocalWorst > 0 {
+				d += fmt.Sprintf(" Pings to your own router were slow or lost in the same quarter second (%s against a typical %s), so the packet was most likely lost on the local link and not by the resolver.", msStr(dnsLocalWorst), msStr(gwMed))
+			} else {
+				d += " Pings to your own router went unanswered in the same quarter second, so the packet was most likely lost on the local link and not by the resolver."
+			}
+			if level == "bad" {
+				level = "watch"
+			}
+		case single && dnsPathOK > 0:
+			d += " Pings to the same address around that second came back on time. One packet is too little to place: it may have been lost anywhere along the path, or dropped by the resolver."
+		case dnsPathOK > 0 && dnsPathBad == 0 && dnsLocal == 0:
 			d += " Pings to the same addresses in those seconds came back on time, so the path was carrying traffic. The lookups were dropped or held up by the resolver, or by equipment that treats DNS differently from ping."
 		case dnsPathBad > 0 && dnsPathOK == 0:
 			d += " Pings to the same addresses were delayed or lost in those same seconds, so the path stalled, not just DNS."
@@ -986,6 +1136,48 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 		add("info", plural(reorder, "packet")+" arrived out of order", "Harmless in small numbers; nothing was lost.")
 	}
 
+	// ---- the whole link stalling ----
+	if len(silences) > 0 {
+		var starts []int64
+		var parts []string
+		var at []time.Time
+		var total time.Duration
+		for _, sl := range silences {
+			starts = append(starts, sl.from.UnixMilli())
+			parts = append(parts, fmt.Sprintf("%s for %s", clock(sl.from), msStr(sl.to.Sub(sl.from))))
+			at = append(at, sl.from)
+			total += sl.to.Sub(sl.from)
+		}
+		title := "The link to your router stalled " + times(len(silences))
+		why := " Everything pausing at once, your own router included, is the local link: Wi-Fi or the router."
+		if period, onBeat, gaps := regularWithin(starts, 300, 0.005); isRegular(onBeat, gaps) && period >= 3000 {
+			title += ", every " + fmtPeriod(period)
+			why = " A stall that keeps time is a device on a timer, not the line: the access point, the router, or this computer's own radio."
+		}
+		d := listTop(parts, 3) + ". Each time, nothing at all reached this computer, and then the held replies arrived together."
+		var caught []string
+		switch {
+		case heldLostGW > 0 && heldLostWAN > 0:
+			caught = append(caught, fmt.Sprintf("%s to your router and %d beyond it that never got a reply", plural(heldLostGW, "ping"), heldLostWAN))
+		case heldLostGW+heldLostWAN > 0:
+			caught = append(caught, plural(heldLostGW+heldLostWAN, "ping")+" that never got a reply")
+		}
+		if heldLate > 0 {
+			caught = append(caught, plural(heldLate, "reply that came late", "replies that came late"))
+		}
+		if heldDNS > 0 {
+			caught = append(caught, plural(heldDNS, "DNS lookup"))
+		}
+		if len(caught) > 0 {
+			d += " Caught in them: " + strings.Join(caught, ", ") + "."
+		}
+		level := "watch"
+		if total*50 >= x.end.Sub(dec[0].ts) { // stalled 2% of the time or more
+			level = "bad"
+		}
+		add(level, title, d+why+x.during(at))
+	}
+
 	// ---- several destinations stalling at once ----
 	if w := x.stalls(); len(w.shared)+len(w.local) > 0 {
 		desc := func(ws []stallWin) string {
@@ -1112,8 +1304,8 @@ func analyzePackets(pkts []Packet, o analyzeOpts) *Analysis {
 
 // insightOrder ranks findings of equal severity: what says most about where
 // the fault lies comes first.
-var insightOrder = []string{"stalled together", "everything stalled", "on the local link", "lost their first packet", "were reset", "ings went unanswered",
-	"gaps in data arriving", "had to resend", "DNS trouble", "error messages", "long waits", "already had", "arrived late", "capture itself missed"}
+var insightOrder = []string{"link to your router stalled", "stalled together", "everything stalled", "on the local link", "lost their first packet", "were reset", "ings went unanswered",
+	"gaps in data arriving", "had to resend", "DNS trouble", "One DNS", "error messages", "long waits", "already had", "arrived late", "capture itself missed"}
 
 func insightPrio(title string) int {
 	for i, k := range insightOrder {

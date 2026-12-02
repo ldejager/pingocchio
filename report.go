@@ -420,7 +420,7 @@ func findings(b *Bundle) []string {
 }
 
 func classLabel(c string) string {
-	labels := map[string]string{"lan": "local network/Wi-Fi", "isp": "ISP network", "dns": "DNS", "dns-router": "router DNS forwarding", "resolver": "one DNS resolver", "destination": "single destination"}
+	labels := map[string]string{"lan": "local network/Wi-Fi", "isp": "ISP network", "dns": "DNS", "dns-router": "router DNS forwarding", "resolver": "one DNS resolver", "destination": "single destination", "one-off": "one-off (a single lost or slow probe)"}
 	var parts []string
 	for _, p := range strings.Split(c, "+") {
 		if l, ok := labels[p]; ok {

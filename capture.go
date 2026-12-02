@@ -72,30 +72,88 @@ func probeControl(network, _ string, c syscall.RawConn) error {
 	return nil
 }
 
-// captureFilter is a classic BPF program: IPv4 ICMP, plus TCP or UDP with a
-// source or destination port in the probe range.
+// captureFilter is a classic BPF program. It keeps TCP and UDP with a source
+// or destination port in the probe range, pings, and ICMP error messages
+// that quote one of this tool's own packets. An error about another
+// program's traffic quotes that program's addresses and ports, so it is
+// dropped in the kernel like the traffic itself.
 func captureFilter() ([]bpf.RawInstruction, error) {
-	const accept, drop = 15, 16
-	skip := func(from, to int) uint8 { return uint8(to - from - 1) }
-	return bpf.Assemble([]bpf.Instruction{
-		/* 0 */ bpf.LoadAbsolute{Off: 12, Size: 2},
-		/* 1 */ bpf.JumpIf{Cond: bpf.JumpNotEqual, Val: 0x0800, SkipTrue: skip(1, drop)},
-		/* 2 */ bpf.LoadAbsolute{Off: 23, Size: 1},
-		/* 3 */ bpf.JumpIf{Cond: bpf.JumpEqual, Val: 1, SkipTrue: skip(3, accept)},
-		/* 4 */ bpf.JumpIf{Cond: bpf.JumpEqual, Val: 6, SkipTrue: 1},
-		/* 5 */ bpf.JumpIf{Cond: bpf.JumpNotEqual, Val: 17, SkipTrue: skip(5, drop)},
-		/* 6 */ bpf.LoadAbsolute{Off: 20, Size: 2},
-		/* 7 */ bpf.JumpIf{Cond: bpf.JumpBitsSet, Val: 0x1fff, SkipTrue: skip(7, drop)},
-		/* 8 */ bpf.LoadMemShift{Off: 14},
-		/* 9 */ bpf.LoadIndirect{Off: 14, Size: 2},
-		/* 10 */ bpf.JumpIf{Cond: bpf.JumpLessThan, Val: probeTCPBase, SkipTrue: 1},
-		/* 11 */ bpf.JumpIf{Cond: bpf.JumpLessOrEqual, Val: probePortEnd, SkipTrue: skip(11, accept)},
-		/* 12 */ bpf.LoadIndirect{Off: 16, Size: 2},
-		/* 13 */ bpf.JumpIf{Cond: bpf.JumpLessThan, Val: probeTCPBase, SkipTrue: skip(13, drop)},
-		/* 14 */ bpf.JumpIf{Cond: bpf.JumpGreaterThan, Val: probePortEnd, SkipTrue: skip(14, drop)},
-		/* 15 */ bpf.RetConstant{Val: capSnap},
-		/* 16 */ bpf.RetConstant{Val: 0},
-	})
+	type step struct {
+		label   string // set when something jumps here
+		ins     bpf.Instruction
+		yes, no string // where a test goes when it holds or fails; "" falls through
+	}
+	test := func(c bpf.JumpTest, v uint32, yes, no string) step {
+		return step{ins: bpf.JumpIf{Cond: c, Val: v}, yes: yes, no: no}
+	}
+	prog := []step{
+		{ins: bpf.LoadAbsolute{Off: 12, Size: 2}},
+		test(bpf.JumpNotEqual, 0x0800, "drop", ""),
+		{ins: bpf.LoadAbsolute{Off: 23, Size: 1}},
+		test(bpf.JumpEqual, 1, "icmp", ""),
+		test(bpf.JumpEqual, 6, "ports", ""),
+		test(bpf.JumpEqual, 17, "ports", "drop"),
+
+		{label: "icmp", ins: bpf.LoadAbsolute{Off: 20, Size: 2}},
+		test(bpf.JumpBitsSet, 0x1fff, "drop", ""),
+		{ins: bpf.LoadMemShift{Off: 14}},
+		{ins: bpf.LoadIndirect{Off: 14, Size: 1}}, // ICMP type
+		test(bpf.JumpEqual, 8, "accept", ""),
+		test(bpf.JumpEqual, 0, "accept", ""),
+		// Anything else is an error message. The packet it quotes starts
+		// eight bytes in; its own IP header is taken to be twenty bytes, as
+		// every probe's is.
+		{ins: bpf.LoadIndirect{Off: 14 + 8 + 9, Size: 1}}, // quoted protocol
+		test(bpf.JumpEqual, 1, "accept", ""),
+		test(bpf.JumpEqual, 6, "quoted", ""),
+		test(bpf.JumpEqual, 17, "", "drop"),
+		{ins: bpf.LoadIndirect{Off: 14 + 8 + 20 + 2, Size: 2}}, // quoted UDP destination port: traceroute
+		test(bpf.JumpLessThan, 33434, "quoted", ""),
+		test(bpf.JumpLessOrEqual, 33600, "accept", ""),
+		{label: "quoted", ins: bpf.LoadIndirect{Off: 14 + 8 + 20, Size: 2}}, // quoted source port
+		test(bpf.JumpLessThan, probeTCPBase, "drop", ""),
+		test(bpf.JumpGreaterThan, probePortEnd, "drop", "accept"),
+
+		{label: "ports", ins: bpf.LoadAbsolute{Off: 20, Size: 2}},
+		test(bpf.JumpBitsSet, 0x1fff, "drop", ""),
+		{ins: bpf.LoadMemShift{Off: 14}},
+		{ins: bpf.LoadIndirect{Off: 14, Size: 2}},
+		test(bpf.JumpLessThan, probeTCPBase, "dport", ""),
+		test(bpf.JumpLessOrEqual, probePortEnd, "accept", ""),
+		{label: "dport", ins: bpf.LoadIndirect{Off: 16, Size: 2}},
+		test(bpf.JumpLessThan, probeTCPBase, "drop", ""),
+		test(bpf.JumpGreaterThan, probePortEnd, "drop", ""),
+
+		{label: "accept", ins: bpf.RetConstant{Val: capSnap}},
+		{label: "drop", ins: bpf.RetConstant{Val: 0}},
+	}
+	at := map[string]int{}
+	for i, st := range prog {
+		if st.label != "" {
+			at[st.label] = i
+		}
+	}
+	out := make([]bpf.Instruction, len(prog))
+	for i, st := range prog {
+		out[i] = st.ins
+		j, ok := st.ins.(bpf.JumpIf)
+		if !ok {
+			continue
+		}
+		for _, to := range []string{st.yes, st.no} {
+			if _, known := at[to]; to != "" && (!known || at[to] <= i) {
+				return nil, fmt.Errorf("capture filter: bad jump to %q at step %d", to, i)
+			}
+		}
+		if st.yes != "" {
+			j.SkipTrue = uint8(at[st.yes] - i - 1)
+		}
+		if st.no != "" {
+			j.SkipFalse = uint8(at[st.no] - i - 1)
+		}
+		out[i] = j
+	}
+	return bpf.Assemble(out)
 }
 
 // capHandle is the per-OS packet source (BPF device on macOS, AF_PACKET on Linux).
@@ -190,6 +248,9 @@ func (cp *Capture) setStatus(on bool, msg string) {
 
 func (cp *Capture) add(ts time.Time, orig int, data []byte) {
 	p := Packet{TS: ts, Orig: orig, Data: append([]byte(nil), headersOnly(data)...)}
+	if foreignError(p) {
+		return // the kernel filter already drops these; this is the second lock
+	}
 	cp.mu.Lock()
 	cp.ring = append(cp.ring, p)
 	cp.bytes += len(p.Data)
@@ -474,6 +535,28 @@ func (s *Store) reanalyzeCaptures() int {
 		f.Close()
 		if len(pkts) == 0 {
 			continue
+		}
+		// Captures saved before the filter learned to drop them may hold ICMP
+		// errors about other programs' traffic. Take those out of the file.
+		kept := pkts[:0:0]
+		for _, p := range pkts {
+			if !foreignError(p) {
+				kept = append(kept, p)
+			}
+		}
+		if len(kept) < len(pkts) && len(kept) > 0 {
+			if tmp, err := os.Create(it.file + ".tmp"); err == nil {
+				err = writePcap(tmp, kept, capSnap)
+				tmp.Close()
+				if err == nil && os.Rename(it.file+".tmp", it.file) == nil {
+					if st, err := os.Stat(it.file); err == nil {
+						s.db.Exec("UPDATE captures SET packets=?, bytes=? WHERE id=?", len(kept), st.Size(), it.id)
+					}
+				} else {
+					os.Remove(it.file + ".tmp")
+				}
+			}
+			pkts = kept
 		}
 		var so savedOpts
 		json.Unmarshal([]byte(it.opts), &so)

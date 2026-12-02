@@ -100,6 +100,7 @@ h2{font-size:16px;font-weight:600;letter-spacing:-.01em}
 .mark.watch{border-color:var(--warning);color:var(--warn-ink)}
 .mark.bad{border-color:var(--critical);color:var(--critical)}
 .inc-bar{position:absolute;top:13px;height:14px;min-width:4px;border-radius:3px;background:var(--ink);border:0;padding:0;opacity:.82}
+.inc-bar.minor{top:17px;height:6px;opacity:.38}
 .inc-bar:hover,.inc-bar:focus-visible{opacity:1;outline:2px solid var(--ink);outline-offset:2px}
 .lane-val{text-align:right;font-variant-numeric:tabular-nums;line-height:1.25;padding-left:12px}
 .lane-val b{font-weight:600;font-size:15px;display:block}
@@ -351,8 +352,8 @@ const GLYPH = {
 const glyph = level => h("span", {html: GLYPH[level] || GLYPH.info, style: "display:contents"});
 const CHEV = '<svg class="chev" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const STATUS = {good: "Fine", watch: "Watch", bad: "Problem", na: "No data"};
-const CAUSE = {lan: "Home network", isp: "ISP path", dns: "DNS", "dns-router": "Router DNS", resolver: "One resolver", destination: "One destination"};
-const CAUSE_IN = {lan: "home network", isp: "ISP path", dns: "DNS", "dns-router": "router DNS", resolver: "one DNS resolver", destination: "one destination"};
+const CAUSE = {lan: "Home network", isp: "ISP path", dns: "DNS", "dns-router": "Router DNS", resolver: "One resolver", "one-off": "One-off", destination: "One destination"};
+const CAUSE_IN = {lan: "home network", isp: "ISP path", dns: "DNS", "dns-router": "router DNS", resolver: "one DNS resolver", "one-off": "a one-off", destination: "one destination"};
 const KIND = {gateway: "Home router", "isp-hop": "First ISP router", icmp: "Ping", fast: "Ping, ten a second",dns: "DNS lookup", dns_tcp: "DNS over TCP", tcp: "TCP connect", http_dns: "Page: DNS", http_tcp: "Page: connect", http_tls: "Page: TLS", http_ttfb: "Page: first byte", http_total: "Page: total", heartbeat: "Open connection", wan_rx_mbps: "Download", wan_tx_mbps: "Upload"};
 const LANE_KINDS = {lan: r => (r.kind === "icmp" || r.kind === "fast") && r.target === "gateway",isp: r => r.kind === "icmp" && r.target !== "gateway", dns: r => r.kind === "dns" || r.kind === "dns_tcp",
   tcp: r => r.kind === "tcp", web: r => r.kind.startsWith("http_"), open: r => r.kind === "heartbeat"};
@@ -367,7 +368,7 @@ const when = ms => sameDay(ms, Date.now()) ? hm(ms) : DAYS[new Date(ms).getDay()
 const fmtMs = v => v == null ? "" : v >= 10000 ? Math.round(v / 1000) + " s" : v >= 1000 ? (v / 1000).toFixed(1) + " s" : v >= 10 ? Math.round(v) + " ms" : v.toFixed(1) + " ms";
 const num = n => Number(n).toLocaleString("en-US");
 const mins = ms => { const m = Math.round(ms / 60000); return m >= 120 ? (m / 60).toFixed(1) + " h" : m + " min"; };
-const primary = cls => { const p = cls.split("+"); return p.includes("lan") ? "lan" : p.includes("isp") ? "isp" : (p.includes("dns") || p.includes("dns-router")) ? "dns" : p.includes("resolver") ? "resolver" : "destination"; };
+const primary = cls => { const p = cls.split("+"); return p.includes("lan") ? "lan" : p.includes("isp") ? "isp" : (p.includes("dns") || p.includes("dns-router")) ? "dns" : p.includes("resolver") ? "resolver" : p.includes("destination") ? "destination" : p.includes("one-off") ? "one-off" : "destination"; };
 const toLocal = ms => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
 function toast(msg, ms = 2600) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), ms); }
 const bounds = () => { const to = custom ? custom.to : Date.now(); return [custom ? custom.from : to - range, to]; };
@@ -484,7 +485,7 @@ function renderLanes(b) {
   $("strip-inc").replaceChildren(h("div", {class: "base"}), ...incs.map(i => {
     const x0 = Math.max(0, xOf(b, i.start)), x1 = Math.min(1, xOf(b, i.end));
     if (x1 <= 0 || x0 >= 1) return null;
-    return h("button", {class: "inc-bar", style: `left:${(x0 * 100).toFixed(3)}%;width:${((x1 - x0) * 100).toFixed(3)}%`,
+    return h("button", {class: "inc-bar" + (primary(i.class) === "one-off" ? " minor" : ""), style: `left:${(x0 * 100).toFixed(3)}%;width:${((x1 - x0) * 100).toFixed(3)}%`,
       title: `${when(i.start)}, ${mins(i.end - i.start)}, ${CAUSE[primary(i.class)]}`, "aria-label": `Incident at ${when(i.start)}, ${CAUSE[primary(i.class)]}`, onclick: () => showIncident(i.id)});
   }));
   const deg = incs.reduce((s, i) => s + i.end - i.start, 0);
@@ -691,7 +692,7 @@ function renderIncidents(b) {
   $("inc-title").textContent = all.length ? `Incidents (${all.length})` : "Incidents";
   const counts = {};
   all.forEach(i => { const p = primary(i.class); counts[p] = (counts[p] || 0) + 1; });
-  const chips = all.length > 1 && Object.keys(counts).length > 1 ? [["all", "All"], ...["isp", "lan", "dns", "resolver", "destination"].filter(k => counts[k]).map(k => [k, `${CAUSE[k]} ${counts[k]}`])] : [];
+  const chips = all.length > 1 && Object.keys(counts).length > 1 ? [["all", "All"], ...["isp", "lan", "dns", "resolver", "destination", "one-off"].filter(k => counts[k]).map(k => [k, `${CAUSE[k]} ${counts[k]}`])] : [];
   if (!chips.some(c => c[0] === incFilter)) incFilter = "all";
   $("inc-chips").replaceChildren(...chips.map(([k, label]) => h("button", {class: "chip", "aria-pressed": String(incFilter === k), onclick: () => { incFilter = k; incLimit = 8; renderIncidents(cur); }}, label)));
   const list = $("inc-list");
@@ -715,7 +716,7 @@ function incidentItem(b, i) {
 // headline picks the reason that best represents an incident's cause, so an
 // ISP incident is summarised by its lost pings or connections, not by
 // whichever line sorted first.
-const PREFER = {isp: [/^Ping (?!to home router)/, /^TCP connect/, /^Open connection/], lan: [/^Ping to home router/], dns: [/^DNS/], resolver: [/^DNS/], destination: [/^Web page/, /^TCP connect/]};
+const PREFER = {isp: [/^Ping (?!to home router)/, /^TCP connect/, /^Open connection/], lan: [/^Ping to home router/], dns: [/^DNS/], resolver: [/^DNS/], destination: [/^Web page/, /^TCP connect/], "one-off": [/./]};
 function headline(lines, p) {
   const clean = lines.map(l => l.replace(/^\d\d:\d\d /, ""));
   for (const re of PREFER[p] || []) { const hit = clean.find(l => re.test(l)); if (hit) return hit; }
@@ -733,11 +734,14 @@ function incidentBody(b, i, cap, p) {
     h("div", {class: "actions no-print live-only"}, h("button", {class: "btn", onclick: () => { custom = {from: i.start - 10 * 60000, to: Math.min(i.end + 10 * 60000, Date.now())}; load().then(() => $("lines").scrollIntoView({behavior: GLIDE})); }}, "Zoom the timeline to this incident")));
   const right = h("div", {}, h("h3", {}, "What the packets show"));
   if (cap) {
-    const ins = cap.analysis.insights || [], loud = ins.filter(x => x.level === "bad" || x.level === "watch"), quiet = ins.filter(x => x.level !== "bad" && x.level !== "watch");
+    // A one-off is a single packet, so a note about the flagged minute is the story and is shown, not folded away.
+    const hit = x => { const m = x.detail.match(/ (\d+) of \d+ fell inside the flagged minutes/); return !!m && +m[1] > 0; };
+    const isLoud = x => x.level === "bad" || x.level === "watch" || (p === "one-off" && x.level === "info" && hit(x));
+    const ins = cap.analysis.insights || [], loud = ins.filter(isLoud), quiet = ins.filter(x => !isLoud(x));
     const item = x => h("li", {}, glyph(x.level), h("b", {}, x.title), h("p", {}, x.detail));
     if (loud.length) right.append(h("ul", {class: "insights"}, ...loud.map(item)));
     if (quiet.length) right.append(printing || !loud.length ? h("ul", {class: "insights quiet"}, ...quiet.map(item))
-      : h("details", {class: "inline"}, h("summary", {}, quiet.length === 1 ? "1 more check came back clean" : `${quiet.length} more checks came back clean`), h("ul", {class: "insights quiet"}, ...quiet.map(item))));
+      : h("details", {class: "inline"}, h("summary", {}, quiet.length === 1 ? "1 more finding, not a problem" : `${quiet.length} more findings, none a problem`), h("ul", {class: "insights quiet"}, ...quiet.map(item))));
     right.append(h("p", {class: "hint", style: "margin-top:8px"}, `${num(cap.packets)} packets of pingocchio's own test traffic, ${hm(cap.start)} to ${hm(cap.end)}.`));
     if (cap.has_file && !b.static) right.append(h("div", {class: "actions no-print"}, h("a", {class: "btn", href: `/captures/${cap.id}.pcap`}, "Download the capture (.pcap)")));
   } else {

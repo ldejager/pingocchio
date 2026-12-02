@@ -207,6 +207,7 @@ var methodology = []string{
 	"A rolling packet capture of pingocchio's own test traffic (headers only, never other traffic on the computer). When an incident opens, the packets from 90 seconds before it to a few minutes after are saved and analysed for lost and resent packets, late replies, resets and router error messages.",
 	"Latency under load every 6 hours: ping while saturating the download and then the upload (speed.cloudflare.com). These windows are excluded from incident detection.",
 	"Each minute is checked against thresholds: ping loss of 5% or more or p95 of 150 ms or more beyond the router; any DNS failure or p95 of 300 ms or more; any TCP failure or connect of 1 s or more; any HTTPS failure, p95 of 3 s or more total, or 1.5 s or more to first byte; any stall on the open connection. Flagged minutes within 3 minutes of each other form one incident.",
+	"A minute that rests on one lost or slow probe, with everything else clean, is recorded as a one-off: a real delay of a second or so, and too little to attribute to a resolver, a site or the line.",
 	"An incident is attributed to the home network when the router itself is degraded (loss of 10% or more or p95 of 60 ms or more). Time when the computer slept or the collector was not running is marked as not monitored and never counted as an outage.",
 }
 

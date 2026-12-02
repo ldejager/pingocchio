@@ -216,20 +216,27 @@ func verdict(b *Bundle) Verdict {
 	by := map[string]*agg{}
 	var degraded int64
 	for _, i := range b.Incidents {
-		degraded += i.End - i.Start
 		c := primaryClass(i.Class)
+		if c != "one-off" { // a single lost packet is not a degraded minute
+			degraded += i.End - i.Start
+		}
 		if by[c] == nil {
 			by[c] = &agg{key: c}
 		}
 		by[c].n++
 		by[c].ms += i.End - i.Start
 	}
-	order := map[string]int{"isp": 0, "lan": 1, "dns": 2, "resolver": 3, "destination": 4}
+	order := map[string]int{"isp": 0, "lan": 1, "dns": 2, "resolver": 3, "destination": 4, "one-off": 5}
 	var list []*agg
 	for _, a := range by {
 		list = append(list, a)
 	}
 	sort.Slice(list, func(i, j int) bool {
+		// One-off failures are the weakest evidence there is. They lead the
+		// verdict only when nothing else happened.
+		if a, b := list[i].key == "one-off", list[j].key == "one-off"; a != b {
+			return b
+		}
 		if list[i].ms != list[j].ms {
 			return list[i].ms > list[j].ms
 		}
@@ -243,6 +250,12 @@ func verdict(b *Bundle) Verdict {
 		"destination": "A single destination was slow %s",
 	}
 	also := map[string]string{"isp": "the ISP path", "lan": "the home network", "dns": "DNS as a whole", "resolver": "single DNS resolvers", "destination": "single destinations"}
+	if list[0].key == "one-off" {
+		last := b.Incidents[0]
+		return Verdict{"watch", plural(list[0].n, "one-off failure") + ", nothing sustained",
+			fmt.Sprintf("Each was a single lost or slow probe in a minute when everything else came through clean. That costs a second or so when it happens, and is too little to pin on a resolver, a site or the line. %s of monitoring. Most recent: %s.",
+				fmtDur(monitored), time.UnixMilli(last.Start).Format("Mon 15:04"))}
+	}
 	v := Verdict{Level: "bad", Title: fmt.Sprintf(headline[list[0].key], times(list[0].n))}
 	// One resolver or one site misbehaving is not the connection's fault.
 	if top := list[0].key; top == "resolver" || top == "destination" || float64(degraded) < 0.01*float64(monitored) {
@@ -253,11 +266,19 @@ func verdict(b *Bundle) Verdict {
 		v.Sub = fmt.Sprintf("Each time, the other resolvers and every network check came through clean, so this is that resolver's doing and not your line's. %s affected in %s of monitoring.", fmtDur(degraded), fmtDur(monitored))
 	}
 	var rest []string
+	oneOffs := 0
 	for _, a := range list[1:] {
+		if a.key == "one-off" {
+			oneOffs = a.n
+			continue
+		}
 		rest = append(rest, fmt.Sprintf("%s %s", also[a.key], times(a.n)))
 	}
 	if len(rest) > 0 {
 		v.Sub += " Also affected: " + strings.Join(rest, ", ") + "."
+	}
+	if oneOffs > 0 {
+		v.Sub += fmt.Sprintf(" Plus %s: a single lost or slow probe each.", plural(oneOffs, "one-off failure"))
 	}
 	last := b.Incidents[0]
 	v.Sub += " Most recent: " + time.UnixMilli(last.Start).Format("Mon 15:04") + "."
@@ -285,6 +306,10 @@ func primaryClass(class string) string {
 		return "dns"
 	case has("resolver"):
 		return "resolver"
+	case has("destination"):
+		return "destination"
+	case has("one-off"):
+		return "one-off"
 	}
 	return "destination"
 }

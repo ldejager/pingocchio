@@ -46,6 +46,14 @@ One resolver in trouble while at least two others and every network check came t
 
 Trouble that recurs on an exact period is called out with the period. The detector takes the commonest gap between events and counts how many gaps are whole multiples of it; a gap lands on a multiple by chance well under one time in ten, so half the gaps doing so is the threshold. It runs on unanswered lookups per resolver and on stalls in the link to the home router.
 
+## One packet is not a pattern
+
+A minute in which exactly one probe failed or ran slow, with everything else clean, is recorded as a one-off and attributed to nothing. One lost lookup does not show a resolver misbehaving, and one resent SYN does not show a site failing. One-offs are listed, because each cost someone a second, but they never lead the verdict when anything sustained happened, and their minutes do not count as degraded time.
+
+The packet analysis follows the same rule. One lost or late lookup is a note, two are worth a look, three are a problem. Where the ten-a-second ping shows the home router struggling in the same quarter second, the loss is placed on the local link.
+
+When a capture holds the ten-a-second ping, a stall of the whole link is read directly: nothing arrives from anywhere for 150 ms or more while pings are going out. Those stalls are counted, timed and checked for a beat, and the pings and lookups caught in them are reported there once, not again as loss to each address.
+
 ## Stalls shorter than a second
 
 A ping once a second samples the link too sparsely to see a stall shorter than a second. It lands in one only when the stall's timer and the ping's happen to line up, so a link that freezes for a fifth of a second every forty seconds looks clean for hours and then looks bad for half an hour.

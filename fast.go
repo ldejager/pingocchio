@@ -442,6 +442,9 @@ func stallNote(st *StallStats) (Note, bool) {
 	lost := ""
 	if st.Lost > 0 {
 		lost = fmt.Sprintf(" %s caught in them never got a reply.", plural(st.Lost, "ping"))
+		if st.Lost >= 1000 {
+			lost = fmt.Sprintf(" %s pings caught in them never got a reply.", commas(st.Lost))
+		}
 	}
 	size := fmt.Sprintf("Each holds up everything this computer sends and receives for about %s (longest %s).%s", fmtMS(st.Typical), fmtMS(st.Worst), lost)
 	found := " A ping ten times a second times them all. Once a second lands in only a few, which is why ordinary ping tests call this link clean."

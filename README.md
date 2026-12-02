@@ -33,7 +33,7 @@ Ping sees one thing: whether small ICMP packets make the round trip, once a seco
 | Under load | Ping while the line is saturated, every 6 hours | Bufferbloat: latency that climbs when the line is busy |
 | Router | UPnP, if the router offers it | WAN link drops, session restarts, carrier-grade NAT |
 
-Minutes that cross a threshold become incidents. Each incident is attributed to the nearest cause that explains it: the home network before the ISP path, the ISP path before DNS or a single site. One resolver misbehaving while the others and every network check stay clean is filed as that resolver's doing, not the line's.
+Minutes that cross a threshold become incidents. Each incident is attributed to the nearest cause that explains it: the home network before the ISP path, the ISP path before DNS or a single site. One resolver misbehaving while the others and every network check stay clean is filed as that resolver's doing, not the line's. A minute that rests on a single lost or slow probe is filed as a one-off: a real delay of a second or so, and too little to blame on anyone.
 
 ## It looks for the beat
 

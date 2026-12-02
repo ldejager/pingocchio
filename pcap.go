@@ -17,6 +17,29 @@ type Packet struct {
 	Data []byte
 }
 
+// aboutOurs reports whether an ICMP error quotes one of pingocchio's own
+// packets: a ping, a probe sent from the reserved source ports, or a
+// traceroute probe. An error about any other program's traffic is none of
+// its business, and the packet it quotes names where that program was talking.
+func (k *pkt) aboutOurs() bool {
+	switch k.inProto {
+	case 1:
+		return true
+	case 6:
+		return k.inSport >= probeTCPBase && k.inSport < probeUDPBase
+	case 17:
+		return (k.inSport >= probeUDPBase && k.inSport <= probePortEnd) || (k.inDport >= 33434 && k.inDport <= 33600)
+	}
+	return false
+}
+
+// foreignError reports whether a raw packet is an ICMP error about some
+// other program's traffic.
+func foreignError(p Packet) bool {
+	k, ok := decode(p)
+	return ok && k.proto == 1 && k.inner && !k.aboutOurs()
+}
+
 // headersOnly cuts a TCP packet down to its headers. The analysis reads
 // nothing past them, so the ring and every saved capture hold none of the
 // payload, encrypted or not, and a capture takes about half the space.
@@ -152,7 +175,7 @@ type pkt struct {
 	inner              bool // an ICMP error quoting the packet that caused it
 	inDst              [4]byte
 	inProto            uint8
-	inDport            uint16
+	inSport, inDport   uint16
 }
 
 func be16(b []byte) uint16 { return binary.BigEndian.Uint16(b) }
@@ -254,7 +277,7 @@ func decode(p Packet) (pkt, bool) {
 				k.inProto = in[9]
 				copy(k.inDst[:], in[16:20])
 				if h := int(in[0]&0x0f) * 4; len(in) >= h+4 && (k.inProto == 6 || k.inProto == 17) {
-					k.inDport = be16(in[h+2:])
+					k.inSport, k.inDport = be16(in[h:]), be16(in[h+2:])
 				}
 			}
 		}

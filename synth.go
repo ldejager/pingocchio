@@ -87,6 +87,12 @@ func synEcho(ts time.Time, src, dst [4]byte, reply bool, id, seq uint16, ttl uin
 // synICMPErr builds an ICMP error from a router, quoting a packet this
 // computer sent to aboutDst.
 func synICMPErr(ts time.Time, from, to [4]byte, typ, code uint8, mtu uint16, aboutDst [4]byte, aboutProto uint8, aboutDport uint16) Packet {
+	return synICMPErrFrom(ts, from, to, typ, code, mtu, aboutDst, aboutProto, 20001, aboutDport)
+}
+
+// synICMPErrFrom is synICMPErr with the quoted packet's source port given,
+// which is what tells one of this tool's probes from another program's traffic.
+func synICMPErrFrom(ts time.Time, from, to [4]byte, typ, code uint8, mtu uint16, aboutDst [4]byte, aboutProto uint8, aboutSport, aboutDport uint16) Packet {
 	h := make([]byte, 8+28)
 	h[0], h[1] = typ, code
 	binary.BigEndian.PutUint16(h[6:], mtu)
@@ -94,7 +100,7 @@ func synICMPErr(ts time.Time, from, to [4]byte, typ, code uint8, mtu uint16, abo
 	in[0], in[9] = 0x45, aboutProto
 	copy(in[12:], to[:])
 	copy(in[16:], aboutDst[:])
-	binary.BigEndian.PutUint16(in[20:], 20001)
+	binary.BigEndian.PutUint16(in[20:], aboutSport)
 	binary.BigEndian.PutUint16(in[22:], aboutDport)
 	return frame(ts, from, to, 1, 250, h, 0)
 }

@@ -85,6 +85,13 @@ func TestFilterKeepsOnlyProbeTraffic(t *testing.T) {
 		{"system dns on an ephemeral port", synDNS(t0, tLocal, tA, 61234, 53, 7, false, 0, "private.example"), false},
 		{"just below the range", synTCP(t0, tLocal, tA, 19999, 443, 1, 0, tcpSYN, 0, 64, 0), false},
 		{"just above the range", synTCP(t0, tLocal, tA, 22000, 443, 1, 0, tcpSYN, 0, 64, 0), false},
+		{"icmp echo reply", synEcho(t0, tA, tLocal, true, 1, 1, 55), true},
+		{"icmp error about a probe's connection", synICMPErrFrom(t0, tGW, tLocal, 3, 1, 0, tA, 6, 20500, 443), true},
+		{"icmp error about a probe's lookup", synICMPErrFrom(t0, tGW, tLocal, 3, 3, 0, tA, 17, 21500, 53), true},
+		{"icmp error about a traceroute probe", synICMPErrFrom(t0, tGW, tLocal, 11, 0, 0, tA, 17, 39584, 33436), true},
+		{"icmp error about a ping", synICMPErrFrom(t0, tGW, tLocal, 11, 0, 0, tA, 1, 0, 0), true},
+		{"icmp error about a browser's connection", synICMPErrFrom(t0, tGW, tLocal, 3, 4, 1279, tC, 6, 63535, 443), false},
+		{"icmp error about a browser's QUIC", synICMPErrFrom(t0, tC, tLocal, 3, 3, 0, tC, 17, 61466, 443), false},
 	}
 	for _, c := range cases {
 		n, err := vm.Run(c.p.Data)
@@ -488,7 +495,8 @@ func TestRegularFindsTheBeat(t *testing.T) {
 }
 
 func TestPrimaryClass(t *testing.T) {
-	for class, want := range map[string]string{"resolver": "resolver", "dns+resolver": "dns", "destination+resolver": "resolver", "lan+resolver": "lan", "dns+isp": "isp"} {
+	for class, want := range map[string]string{"resolver": "resolver", "dns+resolver": "dns", "destination+resolver": "resolver", "lan+resolver": "lan", "dns+isp": "isp",
+		"one-off": "one-off", "one-off+resolver": "resolver", "destination+one-off": "destination"} {
 		if got := primaryClass(class); got != want {
 			t.Errorf("primaryClass(%q) = %q, want %q", class, got, want)
 		}
@@ -571,5 +579,213 @@ func TestPruneCapturesBySizeAndAge(t *testing.T) {
 	st.db.QueryRow("SELECT count(*), sum(file<>'') FROM captures").Scan(&rows, &withFile)
 	if rows != 4 || withFile != 2 {
 		t.Errorf("%d records with %d files, want all 4 records kept and 2 files", rows, withFile)
+	}
+}
+
+// linkWithStalls builds a capture of a link that holds everything for a
+// fifth of a second every forty: the router pinged ten times a second, three
+// addresses beyond it once a second, replies held until each stall ends, and
+// the first router ping caught in each stall lost.
+func linkWithStalls(seconds int, stallEveryMS, stallMS int) []Packet {
+	var out []Packet
+	held := func(ms int) (bool, int) { // is ms inside a stall, and when does that stall end
+		if ms < 13000 {
+			return false, 0
+		}
+		into := (ms - 13000) % stallEveryMS
+		return into < stallMS, ms - into + stallMS
+	}
+	reply := func(sent, rtt int) int {
+		if in, end := held(sent + rtt); in {
+			return end
+		}
+		return sent + rtt
+	}
+	seq := uint16(0)
+	for ms := 0; ms < seconds*1000; ms += 100 {
+		seq++
+		out = append(out, synEcho(at(ms), tLocal, tGW, false, 0x4c40, seq, 64))
+		in, _ := held(ms)
+		if lostFirst := in && (ms-13000)%stallEveryMS < 100; !lostFirst {
+			out = append(out, synEcho(at(reply(ms, 5)), tGW, tLocal, true, 0x4c40, seq, 64))
+		}
+		if ms%1000 == 0 {
+			for i, dst := range [][4]byte{tA, tB, tC} {
+				out = append(out, synEcho(at(ms+i), tLocal, dst, false, uint16(0x4c02+i), seq, 64),
+					synEcho(at(reply(ms+i, 19)), dst, tLocal, true, uint16(0x4c02+i), seq, 55))
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].TS.Before(out[j].TS) })
+	return out
+}
+
+func TestWholeLinkStallsAreCountedAndTimed(t *testing.T) {
+	a := analyzePackets(linkWithStalls(300, 40000, 200), opts())
+	in := mustFind(t, a, "The link to your router stalled 8 times, every 40 seconds", "watch")
+	for _, want := range []string{"for 2", "pings that never got a reply", "came late", "device on a timer"} {
+		if !strings.Contains(in.Detail, want) {
+			t.Errorf("stall finding lacks %q: %s", want, in.Detail)
+		}
+	}
+	// What the stalls explain is not reported a second time as loss or lateness.
+	for _, title := range []string{"went unanswered", "arrived late", "everything stalled", "stalled together"} {
+		if in := find(a, title); in != nil && (in.Level == "bad" || in.Level == "watch") {
+			t.Errorf("the stalls were reported again as %q: %s", in.Title, in.Detail)
+		}
+	}
+	mustFind(t, a, "No ping was lost outside those stalls", "good")
+}
+
+func TestStallsNeedTheFastPing(t *testing.T) {
+	// Pings once a second leave natural gaps of several hundred milliseconds
+	// between arrivals. Those are not stalls.
+	var pkts []Packet
+	for s := 0; s < 120; s++ {
+		pkts = append(pkts, synEcho(at(s*1000), tLocal, tGW, false, 0x4c00, uint16(s), 64), synEcho(at(s*1000+5), tGW, tLocal, true, 0x4c00, uint16(s), 64),
+			synEcho(at(s*1000+300), tLocal, tA, false, 0x4c02, uint16(s), 64), synEcho(at(s*1000+319), tA, tLocal, true, 0x4c02, uint16(s), 55))
+	}
+	if in := find(analyzePackets(pkts, opts()), "link to your router stalled"); in != nil {
+		t.Errorf("gaps between once-a-second pings were read as stalls: %s", in.Detail)
+	}
+}
+
+func TestOneLostLookupIsNotResolverTrouble(t *testing.T) {
+	// A quiet link pinged ten times a second, one hundred lookups, and one
+	// of them lost in a moment when the router's own pings ran slow.
+	var pkts []Packet
+	seq := uint16(0)
+	for ms := 0; ms < 100000; ms += 100 {
+		seq++
+		rtt := 5
+		if ms >= 50000 && ms < 50300 {
+			rtt = 45
+		}
+		pkts = append(pkts, synEcho(at(ms), tLocal, tGW, false, 0x4c40, seq, 64), synEcho(at(ms+rtt), tGW, tLocal, true, 0x4c40, seq, 64))
+		if ms%1000 == 0 {
+			pkts = append(pkts, synDNS(at(ms+20), tLocal, tA, 21000+seq, 53, seq, false, 0, "www.example.com."))
+			if ms != 50000 {
+				pkts = append(pkts, synDNS(at(ms+45), tA, tLocal, 53, 21000+seq, seq, true, 0, "www.example.com."))
+			}
+		}
+	}
+	sort.SliceStable(pkts, func(i, j int) bool { return pkts[i].TS.Before(pkts[j].TS) })
+	a := analyzePackets(pkts, opts())
+	in := mustFind(t, a, "One DNS lookup to 1.1.1.1 went unanswered", "info")
+	if !strings.Contains(in.Detail, "local link") {
+		t.Errorf("the slow router pings beside it were not taken into account: %s", in.Detail)
+	}
+	if in := find(a, "DNS trouble"); in != nil {
+		t.Errorf("one lost packet was called DNS trouble: %s", in.Detail)
+	}
+}
+
+func TestOneBadProbeIsAOneOff(t *testing.T) {
+	st, err := OpenStore(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	clean := func(kind, target string) *agg {
+		return &agg{kind: kind, target: target, n: 12, p95: 30, errs: map[string]int{}}
+	}
+	minute := func(lost int) map[string]*agg {
+		m := map[string]*agg{}
+		for _, srv := range []string{"1.1.1.1", "8.8.8.8", "9.9.9.9"} {
+			m["dns|"+srv+"/uncached"] = clean("dns", srv+"/uncached")
+		}
+		m["tcp|github.com"] = clean("tcp", "github.com")
+		a := m["dns|1.1.1.1/uncached"]
+		a.fails, a.errs = lost, map[string]int{"timeout": lost}
+		return m
+	}
+	class := func(at int64, lost int) string {
+		if err := st.evaluate(at, minute(lost), nil, false); err != nil {
+			t.Fatal(err)
+		}
+		var c string
+		st.db.QueryRow("SELECT class FROM incidents WHERE start=?", at).Scan(&c)
+		return c
+	}
+	base := t0.UnixMilli()
+	if got := class(base, 1); got != "one-off" {
+		t.Errorf("one lost lookup among clean probes was filed as %q, want one-off", got)
+	}
+	// Half an hour later, so it is not merged into the first.
+	if got := class(base+30*60000, 5); got != "resolver" {
+		t.Errorf("five lost lookups to one resolver were filed as %q, want resolver", got)
+	}
+}
+
+func TestVerdictDoesNotLeadWithOneOffs(t *testing.T) {
+	now := t0.UnixMilli()
+	b := &Bundle{From: now - 24*3600_000, To: now, Summary: []SummaryRow{{Kind: "dns", Target: "1.1.1.1/uncached", N: 1000}}}
+	for i := int64(1); i <= 6; i++ {
+		b.Incidents = append(b.Incidents, Incident{ID: i, Start: now - i*3600_000, End: now - i*3600_000 + 60000, Class: "one-off"})
+	}
+	v := verdict(b)
+	if v.Level != "watch" || v.Title != "6 one-off failures, nothing sustained" {
+		t.Errorf("only one-offs: got %q (%s)", v.Title, v.Level)
+	}
+	// Two minutes of a failing resolver outrank any number of one-offs.
+	b.Incidents = append(b.Incidents, Incident{ID: 9, Start: now - 9*3600_000, End: now - 9*3600_000 + 120000, Class: "resolver"})
+	v = verdict(b)
+	if !strings.Contains(v.Title, "DNS resolver") || !strings.Contains(v.Sub, "6 one-off failures") || !strings.Contains(v.Sub, "2 min affected") {
+		t.Errorf("a resolver incident with one-offs: got %q / %q", v.Title, v.Sub)
+	}
+}
+
+func TestErrorsAboutOtherProgramsAreIgnored(t *testing.T) {
+	pkts := handshake(0, tA, 20001, 20)
+	pkts = append(pkts,
+		synICMPErrFrom(at(500), tGW, tLocal, 3, 4, 1279, tC, 6, 63535, 443), // a browser's connection: not ours
+		synICMPErrFrom(at(600), tC, tLocal, 3, 3, 0, tC, 17, 61466, 443))    // a browser's QUIC: not ours
+	a := analyzePackets(pkts, opts())
+	if in := find(a, "error messages"); in != nil {
+		t.Errorf("errors about another program's traffic were reported: %s", in.Detail)
+	}
+	if !foreignError(pkts[len(pkts)-1]) || foreignError(synICMPErrFrom(at(700), tGW, tLocal, 3, 1, 0, tA, 6, 20500, 443)) {
+		t.Error("foreignError does not separate other programs' errors from this tool's")
+	}
+	// An error about one of the tool's own connections is still reported.
+	ours := append(handshake(0, tA, 20001, 20), synICMPErrFrom(at(500), tGW, tLocal, 3, 1, 0, tA, 6, 20500, 443))
+	mustFind(t, analyzePackets(ours, opts()), "error messages", "bad")
+}
+
+func TestEverythingFailingWithTheRouterIsTheLocalLink(t *testing.T) {
+	st, err := OpenStore(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	base := t0.UnixMilli()
+	minute := func(at int64, routerToo bool) map[string]*agg {
+		m := map[string]*agg{}
+		lost := func(kind, target string) {
+			m[kind+"|"+target] = &agg{kind: kind, target: target, n: 12, fails: 1, errs: map[string]int{"timeout": 1}, p95: 30, bad: [][2]int64{{at + 45000, at + 46000}}}
+		}
+		lost("dns", "1.1.1.1/cached")
+		lost("dns", "9.9.9.9/cached")
+		lost("tcp", "github.com")
+		lost("tcp", "8.8.8.8")
+		gw := &agg{kind: "icmp", target: "gateway", n: 60, p95: 8, errs: map[string]int{}}
+		if routerToo { // the router's own ping was lost in that same second
+			gw.fails, gw.bad = 1, [][2]int64{{at + 45070, at + 46070}}
+		}
+		m["icmp|gateway"] = gw
+		return m
+	}
+	class := func(at int64, routerToo bool) (c, reasons string) {
+		if err := st.evaluate(at, minute(at, routerToo), nil, false); err != nil {
+			t.Fatal(err)
+		}
+		st.db.QueryRow("SELECT class, reasons FROM incidents WHERE start=?", at).Scan(&c, &reasons)
+		return
+	}
+	if c, r := class(base, true); c != "lan" || !strings.Contains(r, "stall on the link to your own router") {
+		t.Errorf("failures in the instant the router's ping was lost were filed as %q: %s", c, r)
+	}
+	if c, _ := class(base+30*60000, false); c != "isp" {
+		t.Errorf("the same failures with the router answering were filed as %q, want isp", c)
 	}
 }

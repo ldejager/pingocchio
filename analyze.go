@@ -27,6 +27,7 @@ type agg struct {
 	errs         map[string]int
 	p50, p95     float64
 	p99, max     float64
+	bad          [][2]int64 // when each failed or slow probe started and ended, unix ms
 }
 
 func pct(sorted []float64, p float64) float64 {
@@ -60,7 +61,7 @@ func (a *agg) topErr() string {
 
 // aggregate reads raw samples in [from,to) and groups them per kind/target.
 func (s *Store) aggregate(from, to int64) (map[string]*agg, error) {
-	rows, err := s.db.Query("SELECT kind,target,ok,ms,COALESCE(err,'') FROM samples WHERE ts>=? AND ts<?", from, to)
+	rows, err := s.db.Query("SELECT ts,kind,target,ok,ms,COALESCE(err,'') FROM samples WHERE ts>=? AND ts<?", from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -69,8 +70,9 @@ func (s *Store) aggregate(from, to int64) (map[string]*agg, error) {
 	for rows.Next() {
 		var kind, target, e string
 		var ok int
+		var ts int64
 		var ms float64
-		if err := rows.Scan(&kind, &target, &ok, &ms, &e); err != nil {
+		if err := rows.Scan(&ts, &kind, &target, &ok, &ms, &e); err != nil {
 			return nil, err
 		}
 		k := kind + "|" + target
@@ -84,10 +86,12 @@ func (s *Store) aggregate(from, to int64) (map[string]*agg, error) {
 			a.vals = append(a.vals, ms)
 			if t, has := slowMS[kind]; has && ms >= t {
 				a.slow++
+				a.bad = append(a.bad, [2]int64{ts, ts + int64(min(ms, 1500))})
 			}
 		} else {
 			a.fails++
 			a.errs[e]++
+			a.bad = append(a.bad, [2]int64{ts, ts + 1000})
 		}
 	}
 	for _, a := range m {
@@ -180,6 +184,10 @@ func (s *Store) evaluate(minute int64, aggs map[string]*agg, c *Collector, live 
 	dnsBad := map[string]bool{}
 	netBad := map[string]bool{}
 	var reasons []string
+	// events counts the probes that failed or ran slow, per thing probed. A
+	// minute resting on a single one is a different matter from a minute
+	// where a resolver, a site or the path kept failing.
+	events := map[string]int{}
 	keys := make([]string, 0, len(aggs))
 	for k := range aggs {
 		keys = append(keys, k)
@@ -240,10 +248,64 @@ func (s *Store) evaluate(minute int64, aggs map[string]*agg, c *Collector, live 
 		}
 		if why != "" {
 			reasons = append(reasons, why)
+			key, n := a.kind+" "+a.target, a.fails+a.slow
+			switch {
+			case a.kind == "icmp":
+				n = max(n, 2) // ping only counts once several were lost or late
+			case strings.HasPrefix(a.kind, "http_"):
+				key = "http " + a.target // one slow page shows up in both its timings
+			}
+			events[key] = max(events[key], n)
 		}
 	}
 	if len(reasons) == 0 {
 		return nil
+	}
+	oneOff := len(events) == 1
+	for _, n := range events {
+		oneOff = oneOff && n <= 1
+	}
+	// A freeze of the link to the home router hits every probe in flight at
+	// once: a lookup, a connect and a ping or two all fail in the same
+	// instant, and then everything is fine again. Counted per minute that
+	// looks like trouble on several fronts beyond the router. It is not. If
+	// every failure this minute falls in a moment when the router's own
+	// pings were held or lost, the cause is the local link.
+	linkStall := false
+	if !lan {
+		var held [][2]int64
+		if rows, err := s.db.Query("SELECT ts, ms FROM stalls WHERE ts>=? AND ts<?", minute-2000, minute+60000); err == nil {
+			for rows.Next() {
+				var ts int64
+				var ms float64
+				rows.Scan(&ts, &ms)
+				held = append(held, [2]int64{ts - 200, ts + int64(ms) + 200})
+			}
+			rows.Close()
+		}
+		if gw := aggs["icmp|gateway"]; gw != nil {
+			for _, b := range gw.bad {
+				held = append(held, [2]int64{b[0] - 300, b[1] + 300})
+			}
+		}
+		total, explained := 0, 0
+		for _, a := range aggs {
+			if a.kind == "fast" || (a.kind == "icmp" && a.target == "gateway") {
+				continue
+			}
+			for _, b := range a.bad {
+				total++
+				for _, h := range held {
+					if b[0] <= h[1] && b[1] >= h[0] {
+						explained++
+						break
+					}
+				}
+			}
+		}
+		if linkStall = total > 0 && explained == total; linkStall {
+			reasons = append(reasons, fmt.Sprintf("All %s fell in the same moment as a stall on the link to your own router, so the cause is inside the home (Wi-Fi or the router), not the line", plural(total, "failure", "failures")))
+		}
 	}
 	class := "isp"
 	switch {
@@ -280,6 +342,15 @@ func (s *Store) evaluate(minute int64, aggs map[string]*agg, c *Collector, live 
 			// resolver's own doing, not the line's.
 			class = "resolver"
 		}
+	}
+	// One lost or slow probe in a minute when everything else came through
+	// clean is real, and costs someone a second, but it is one packet. It
+	// does not show a resolver or a site misbehaving.
+	switch {
+	case linkStall:
+		class = "lan"
+	case oneOff:
+		class = "one-off"
 	}
 	stamp := time.UnixMilli(minute).Format("15:04")
 	for i := range reasons {
